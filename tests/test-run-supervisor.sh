@@ -292,6 +292,25 @@ check "status.sh shows a running guest, rc 0" '[ "$ssrc" = 0 ]'
 "$R/scripts/status.sh" > "$T/status2.out"; s4=$?
 check "stop.sh and status.sh return 0 with nothing running" '[ "$s3" = 0 ] && [ "$s4" = 0 ] && grep -q "nothing was running" "$T/stop3.out"'
 
+echo "== host libraries (the QEMU binary's own ldd closure)"
+# A fake ldd first on PATH prints $FAKE_LDD for the QEMU binary; every case above runs the real ldd on the stub
+# script ("not a dynamic executable", no "=> not found" line), which must pass.
+mkdir -p "$T/fakebin"; printf '#!/bin/sh\nprintf "%%b" "$FAKE_LDD"\n' > "$T/fakebin/ldd"; chmod +x "$T/fakebin/ldd"
+LIBC='\tlibc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x00007f0000000000)\n'
+reset_case "boot inf"
+FAKE_LDD="$LIBC"'\tlibfoo.so.9 => not found\n' PATH="$T/fakebin:$PATH" start; finish 20
+check "a library the QEMU binary links but the host lacks refuses the start, naming it" \
+	'[ "$RC" = 1 ] && grep -q "cannot load libfoo.so.9 " "$T/run.out" && [ ! -s "$STUB_LOG" ]'
+check "that refusal gives no libslirp0 command for another library" '! grep -q "Install with" "$T/run.out"'
+reset_case "boot inf"
+FAKE_LDD="$LIBC"'\tlibslirp.so.0 => not found\n' PATH="$T/fakebin:$PATH" start; finish 20
+check "a missing libslirp.so.0 refuses the start with the copyable install command" \
+	'[ "$RC" = 1 ] && grep -q "cannot load libslirp.so.0 " "$T/run.out" && grep -qx "Install with: sudo apt-get install -y libslirp0" "$T/run.out" && [ ! -s "$STUB_LOG" ]'
+reset_case "boot inf"
+FAKE_LDD="$LIBC" PATH="$T/fakebin:$PATH" start; wait_for 'grep -q "launch 0" "$STUB_LOG"' 20
+check "a complete closure starts the guest (a slirp the binary links statically is no host prerequisite)" 'grep -q "launch 0" "$STUB_LOG"'
+"$R/scripts/stop.sh" >/dev/null; finish
+
 pkill -f "[q]emu-stub" 2>/dev/null || true
 [ "$FAILS" -eq 0 ] && rm -rf "$T" || echo "(kept: $T)"
 if [ "$FAILS" -eq 0 ]; then echo "ALL PASS"; exit 0; fi

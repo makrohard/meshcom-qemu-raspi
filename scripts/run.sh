@@ -126,15 +126,19 @@ put "$RUN/run.pid" "$$"
 rm -f "$RUN/uart-latest.log"
 "$ROOT/scripts/node-image.sh" "$FLASH" "$NODE_IMAGE"
 "$ROOT/scripts/node-efuse.sh" "$NODE_EFUSE"
-# libslirp is REQUIRED for the QEMU user-net (open_eth). Prefer the ldconfig cache, but fall back to a
-# direct file check: a service manager may run this with a minimal PATH that omits /usr/sbin (where
-# ldconfig lives), and an off-PATH ldconfig must NOT be read as "library missing" (live finding — it
-# false-failed under lhpc's stack-run environment on a Pi Zero 2W). The library being present on disk is
-# authoritative regardless of whether ldconfig is reachable.
-slirp=0
-{ ldconfig -p 2>/dev/null | grep -q 'libslirp\.so\.0'; } && slirp=1
-for f in /lib/*/libslirp.so.0 /usr/lib/*/libslirp.so.0 /usr/lib/libslirp.so.0; do [ -e "$f" ] && slirp=1; done
-[ "$slirp" = 1 ] || { echo "ERROR: libslirp.so.0 missing. Install with: sudo apt-get install -y libslirp0" >&2; exit 1; }
+# Every shared library THIS QEMU binary links must resolve on this host (its ldd closure). A library the
+# build linked statically (libslirp on Ubuntu 26.04: QEMU asks for it with static: true) is then no host
+# prerequisite, and a missing one is named here, not as a loader error in the guest log. A non-ELF --qemu
+# (a test stub) prints no "=> not found" line, so it passes. ldd is /usr/bin (libc-bin), on a service
+# manager's minimal PATH too; without it QEMU's own loader still refuses at start.
+if command -v ldd >/dev/null 2>&1; then
+	missing="$(ldd "$QEMU_BIN" 2>/dev/null | awk '/=> not found/{print $1}' | tr '\n' ' ')"
+	if [ -n "$missing" ]; then
+		echo "ERROR: $QEMU_BIN cannot load ${missing% } (install the package that provides it)" >&2
+		case " $missing" in *" libslirp.so.0 "*) echo "Install with: sudo apt-get install -y libslirp0" >&2 ;; esac
+		exit 1
+	fi
+fi
 
 # Commas below are intentional inside quoted QEMU option strings.
 # shellcheck disable=SC2054
