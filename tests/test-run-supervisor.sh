@@ -307,6 +307,10 @@ FAKE_LDD="$LIBC"'\tlibslirp.so.0 => not found\n' PATH="$T/fakebin:$PATH" start; 
 check "a missing libslirp.so.0 refuses the start with the copyable install command" \
 	'[ "$RC" = 1 ] && grep -q "cannot load libslirp.so.0 " "$T/run.out" && grep -qx "Install with: sudo apt-get install -y libslirp0" "$T/run.out" && [ ! -s "$STUB_LOG" ]'
 reset_case "boot inf"
+FAKE_LDD="$LIBC"'\tlibfoo.so.9 => not found\n\tlibslirp.so.0 => not found\n\tlibbar.so.2 => not found\n' PATH="$T/fakebin:$PATH" start; finish 20
+check "several missing libraries are all named; libslirp0's command also when it is not the first" \
+	'[ "$RC" = 1 ] && grep -q "cannot load libfoo.so.9 libslirp.so.0 libbar.so.2 " "$T/run.out" && grep -qx "Install with: sudo apt-get install -y libslirp0" "$T/run.out" && [ ! -s "$STUB_LOG" ]'
+reset_case "boot inf"
 FAKE_LDD="$LIBC" PATH="$T/fakebin:$PATH" start; wait_for 'grep -q "launch 0" "$STUB_LOG"' 20
 check "a complete closure starts the guest (a slirp the binary links statically is no host prerequisite)" 'grep -q "launch 0" "$STUB_LOG"'
 "$R/scripts/stop.sh" >/dev/null; finish
