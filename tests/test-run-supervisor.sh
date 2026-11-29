@@ -17,6 +17,9 @@ FAILS=0
 ok()   { echo "  ok   $1"; }
 bad()  { echo "  FAIL $1"; FAILS=$((FAILS + 1)); }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
+# Process matches stay inside this run: only the two helpers below match processes, both by this run's "$T/".
+G_ALL="$(grep -cE 'p[k]ill|p[g]rep' "$0")"; G_T="$(grep -E 'p[k]ill|p[g]rep' "$0" | grep -cF '"$T/[q]emu-stub"')"
+check "process matches only through the two \$T-scoped helpers" '[ "$G_ALL" = 2 ] && [ "$G_T" = 2 ]'
 
 for p in 12323 18083; do
 	if (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null; then echo "SKIP-REFUSED: port $p is in use (a guest running?)"; exit 1; fi
@@ -103,7 +106,7 @@ if m.startswith("prov"):
             time.sleep(0.5); sys.exit(0)
     sys.exit(0)
 if m == "boot-exec-term":
-    signal.signal(signal.SIGTERM, lambda *a: (note("TERM-exec %d" % n), os.execv("/bin/sleep", ["sleep", "61"])))
+    signal.signal(signal.SIGTERM, lambda *a: (note("TERM-exec %d %d" % (n, os.getpid())), os.execv("/bin/sleep", ["sleep", "61"])))
     while True: time.sleep(0.2)
 if m == "boot-noterm":
     signal.signal(signal.SIGTERM, lambda *a: note("TERM-ignored %d" % n))
@@ -136,8 +139,10 @@ chmod +x "$T/qemu-stub"
 export STUB_PLAN="$T/plan" STUB_STATE="$T/state" STUB_LOG="$T/stub.log" STUB_STDIN="$T/stdin" STUB_FLASH="$T/flash"
 export FAST_RUN_S=2 RESTART_BUDGET=4 PROVISION_TIMEOUT=30
 NODE="$T/node/node-flash.bin"
+kill_stubs() { pkill -f "$T/[q]emu-stub" 2>/dev/null || true; }
+stub_pids() { pgrep -f "$T/[q]emu-stub"; }
 reset_case() {
-	pkill -f "[q]emu-stub" 2>/dev/null || true
+	kill_stubs
 	rm -rf "$R/.run" "$T/node" "$STUB_STATE" "$STUB_LOG" "$STUB_STDIN" "$STUB_FLASH"; printf '%s\n' "$@" > "$STUB_PLAN"
 }
 start() { "$R/scripts/run.sh" --env "$ENV" --qemu "$T/qemu-stub" --node-image "$NODE" > "$T/run.out" 2>&1 & RP=$!; }
@@ -243,13 +248,14 @@ check "QEMU exiting rc 1 -> rc 5" '[ "$RC" = 5 ] && grep -q "QEMU exited rc=1" "
 reset_case boot-noterm; mark
 start; wait_for 'grep -q "launch 0" "$STUB_LOG"' 20; sleep 1
 t0=$(date +%s); kill -TERM "$RP"; finish 40; dt=$(( $(date +%s) - t0 ))
-check "a guest ignoring TERM is killed after about 10 s, rc 0" '[ "$RC" = 0 ] && grep -q "TERM-ignored 0" "$STUB_LOG" && [ "$dt" -ge 9 ] && ! pgrep -f "[q]emu-stub" >/dev/null'
+check "a guest ignoring TERM is killed after about 10 s, rc 0" '[ "$RC" = 0 ] && grep -q "TERM-ignored 0" "$STUB_LOG" && [ "$dt" -ge 9 ] && ! stub_pids >/dev/null'
 reset_case boot-exec-term; mark
 start; wait_for 'grep -q "launch 0" "$STUB_LOG"' 20; sleep 1
 kill -TERM "$RP"; finish 40
+EXPID="$(sed -n 's/^TERM-exec 0 //p' "$STUB_LOG")"   # the stub's own pid, now running "sleep 61"
 check "a guest PID that became another program while TERM was pending is not killed, rc 0" \
-	'[ "$RC" = 0 ] && grep -q "TERM-exec 0" "$STUB_LOG" && pgrep -x -f "sleep 61" >/dev/null && grep -q "no longer this run" "$T/run.out"'
-pkill -x -f "sleep 61" 2>/dev/null || true
+	'[ "$RC" = 0 ] && [ -n "$EXPID" ] && [ "$(tr "\0" " " < "/proc/$EXPID/cmdline")" = "sleep 61 " ] && grep -q "no longer this run" "$T/run.out"'
+[ -n "$EXPID" ] && kill "$EXPID" 2>/dev/null
 reset_case "boot 1"; mark
 start; wait_for 'grep -q "launch 0" "$STUB_LOG"' 20
 kill -TERM "$RP"; finish
@@ -284,7 +290,7 @@ sleep 0.5; echo "$FR" > "$R/.run/run.pid"; echo 99999999 > "$R/.run/qemu.pid"
 check "stop.sh does not SIGKILL a runner PID that became another program during the wait (rc 0)" \
 	'[ "$src5" = 0 ] && kill -0 "$FR" 2>/dev/null && grep -q "no longer the process that was checked" "$T/stop5.out"'
 kill "$FR" 2>/dev/null; wait "$FR" 2>/dev/null
-cp "$T/run.pid.real" "$R/.run/run.pid"; echo "$(pgrep -f "[q]emu-stub" | head -1)" > "$R/.run/qemu.pid"
+cp "$T/run.pid.real" "$R/.run/run.pid"; echo "$(stub_pids | head -1)" > "$R/.run/qemu.pid"
 "$R/scripts/status.sh" > "$T/status.out"; ssrc=$?
 check "status.sh shows a running guest, rc 0" '[ "$ssrc" = 0 ]'
 "$R/scripts/stop.sh" >/dev/null; finish
@@ -315,7 +321,7 @@ FAKE_LDD="$LIBC" PATH="$T/fakebin:$PATH" start; wait_for 'grep -q "launch 0" "$S
 check "a complete closure starts the guest (a slirp the binary links statically is no host prerequisite)" 'grep -q "launch 0" "$STUB_LOG"'
 "$R/scripts/stop.sh" >/dev/null; finish
 
-pkill -f "[q]emu-stub" 2>/dev/null || true
+kill_stubs
 [ "$FAILS" -eq 0 ] && rm -rf "$T" || echo "(kept: $T)"
 if [ "$FAILS" -eq 0 ]; then echo "ALL PASS"; exit 0; fi
 echo "FAILURES: $FAILS"; exit 1
