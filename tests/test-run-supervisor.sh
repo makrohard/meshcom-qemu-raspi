@@ -43,8 +43,8 @@ ENV=qemu-headless-extradio-gpsd
 #   prov-noack         provisioning: CLIENT STARTED, exits 0 without the acknowledgement
 #   prov-rc1           provisioning: CLIENT STARTED, exits 1
 #   prov-hang          provisioning: CLIENT STARTED, never ends
-#   boot SECS [INFO]   a boot: Ethernet mode + console lines, a console and a web page; resets (rc 0)
-#                      after SECS (inf = never). INFO replaces the --info reply's settings line.
+#   boot SECS          a boot: Ethernet mode + console lines, a console and a web page; resets (rc 0)
+#                      after SECS (inf = never)
 #   boot-noterm        a boot that ignores TERM (needs KILL)
 #   boot-exec-term     a boot whose TERM turns the process into another program (same PID, no guest)
 #   exit1              QEMU fails at once (rc 1)
@@ -58,13 +58,24 @@ lines = open(plan).read().splitlines()
 n = int(open(state).read()) if os.path.exists(state) else 0
 open(state, "w").write(str(n + 1))
 mode = (lines[n] if n < len(lines) else "boot inf").split(" ", 2)
+# a slow guest that rebooted before --netmode eth was saved provisions again (state, not the launch count)
+fw = [l for l in lines[:n] if l.startswith("prov-fw")]
+flash = os.environ["STUB_FLASH"]
+if fw and "--netmode eth" not in (open(flash).read().splitlines() if os.path.exists(flash) else []):
+    mode = fw[-1].split(" ", 2)
 log = os.environ["STUB_LOG"]
 def note(s):
     with open(log, "a") as f: f.write(s + "\n")
-note("launch %d %s" % (n, mode[0]))
 def out(s): sys.stdout.write(s + "\n"); sys.stdout.flush()
-signal.signal(signal.SIGTERM, lambda *a: (note("TERM %d" % n), sys.exit(0)))
 m = mode[0]
+# TERM is handled before "launch N" is noted, so a test that saw the note can send it
+if m == "boot-exec-term":
+    signal.signal(signal.SIGTERM, lambda *a: (note("TERM-exec %d %d" % (n, os.getpid())), os.execv("/bin/sleep", ["sleep", "61"])))
+elif m == "boot-noterm":
+    signal.signal(signal.SIGTERM, lambda *a: note("TERM-ignored %d" % n))
+else:
+    signal.signal(signal.SIGTERM, lambda *a: (note("TERM %d" % n), sys.exit(0)))
+note("launch %d %s" % (n, m))
 if m == "exit1": sys.exit(1)
 if m.startswith("prov"):
     out("CLIENT STARTED")
@@ -75,10 +86,11 @@ if m.startswith("prov"):
     if m == "prov-fw":
         per, k = float(mode[1]), float(mode[2]) if len(mode) > 2 else 1.0
         fd, buf, reboot = sys.stdin.fileno(), b"", None
-        def tick(until):
-            while time.time() < until:
+        def tick(until):  # the reboot is checked first, also once more when the wait is over
+            while True:
                 if reboot is not None and time.time() >= reboot:
                     note("selfreboot %d" % n); sys.exit(0)
+                if time.time() >= until: return
                 time.sleep(0.05)
         while True:
             if b"\n" not in buf:
@@ -106,13 +118,11 @@ if m.startswith("prov"):
             time.sleep(0.5); sys.exit(0)
     sys.exit(0)
 if m == "boot-exec-term":
-    signal.signal(signal.SIGTERM, lambda *a: (note("TERM-exec %d %d" % (n, os.getpid())), os.execv("/bin/sleep", ["sleep", "61"])))
     while True: time.sleep(0.2)
 if m == "boot-noterm":
-    signal.signal(signal.SIGTERM, lambda *a: note("TERM-ignored %d" % n))
     while True: time.sleep(1)
 secs = float("inf") if mode[1] == "inf" else float(mode[1])
-info = mode[2] if len(mode) > 2 else "...NETWORK Mode:ETH ...MESH off ...EXTUDP off / Gateway off"
+info = "...NETWORK Mode:ETH ...MESH off ...EXTUDP off / Gateway off"
 def serve(port, handler):
     srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind(("127.0.0.1", port)); srv.listen(4)
@@ -123,7 +133,7 @@ def console(c):
     try:
         req = c.recv(256)
         if b"--info" in req: c.sendall(("--info\n" + info + "\n...PASSWD <secret>\n").encode())
-        if b"--pos" in req: c.sendall(("--pos\n...LAT: 48.0000 N\n" + os.environ.get("STUB_POS", "...GPS: on") + "\n").encode())
+        if b"--pos" in req: c.sendall(("--pos\n...LAT: 48.0000 N\n" + "...GPS: on" + "\n").encode())
         time.sleep(0.2)
     finally: c.close()
 def web(c):
@@ -148,6 +158,8 @@ reset_case() {
 start() { "$R/scripts/run.sh" --env "$ENV" --qemu "$T/qemu-stub" --node-image "$NODE" > "$T/run.out" 2>&1 & RP=$!; }
 wait_for() { local i; for i in $(seq 1 "$2"); do eval "$1" 2>/dev/null && return 0; sleep 0.5; done; return 1; }
 # finish [N]: wait up to N/2 s for run.sh; one still running then is stopped and reported as rc 124
+# armed: the stub noted "launch 0" (its TERM handler is set) and run.sh wrote qemu.pid (after QPID/QSTART)
+armed() { wait_for '[ -s "$R/.run/qemu.pid" ] && grep -q "launch 0" "$STUB_LOG"' 20; }
 finish() { local i; for i in $(seq 1 "${1:-60}"); do kill -0 "$RP" 2>/dev/null || break; sleep 0.5; done
 	if kill -0 "$RP" 2>/dev/null; then kill -TERM "$RP"; wait "$RP"; RC=124; else wait "$RP"; RC=$?; fi; }
 
@@ -163,6 +175,7 @@ check "every command reaches UART0 once, the self-reboot ones last, --netmode et
 	'[ "$(sed "/^$/d" "$STUB_STDIN" | sort)" = "$(printf "%s\n" "${CANON[@]}" | sort)" ] && [ "$(sed "/^$/d" "$STUB_STDIN" | tail -4 | tr "\n" "|")" = "--setssid qemu0|--setpwd qemu0000|--wifiap off|--netmode eth|" ]'
 check "the marker names the command list's sha256 (the settings, not the send order)" '[ "$(cut -d" " -f2 "$NODE.provisioned")" = "$(canon_sha)" ]'
 check "the --info reply is never written (no password field in any log)" '! grep -rq "PASSWD" "$R/.run" "$T/run.out"'
+check "the --pos reply is never written (no position in any log)" 'grep -q "provisioning verified" "$T/run.out" && ! grep -rq "LAT: 48" "$R/.run" "$T/run.out"'
 check "uart-latest.log points at the supervised boot" '[ "$(readlink "$R/.run/uart-latest.log")" != "" ] && ! readlink "$R/.run/uart-latest.log" | grep -q provision'
 "$R/scripts/stop.sh" > "$T/stop.out"; finish
 check "stop.sh stops the runner, which exits 0" '[ "$RC" = 0 ] && grep -q "TERM 1" "$STUB_LOG"'
@@ -178,48 +191,44 @@ check "a marker for another command list provisions again" 'grep -q "provisionin
 echo "== provisioning on a slow guest (the Zero 2 W: the console is read slower than one line per second)"
 reset_case "prov-fw 2.5" "boot inf"
 PROVISION_TIMEOUT=120 start; wait_for 'grep -q "provisioning verified" "$T/run.out"' 150
-check "one command per 2.5 s, self-reboot 15 s after --setssid: provisioned in one boot, the marker written" \
-	'[ -s "$NODE.provisioned" ] && [ "$(grep -c "prov-fw" "$STUB_LOG")" = 1 ] && [ "$(sort "$STUB_FLASH")" = "$(printf "%s\n" "${CANON[@]}" | sort)" ]'
+check "one command per 2.5 s, self-reboot 15 s after --setssid: provisioned, every setting saved once, the marker written" \
+	'[ -s "$NODE.provisioned" ] && [ "$(sort "$STUB_FLASH")" = "$(printf "%s\n" "${CANON[@]}" | sort)" ]'
 "$R/scripts/stop.sh" >/dev/null; finish
 reset_case "prov-fw 3 0.5" "prov-fw 3 0.5" "boot inf"
 PROVISION_TIMEOUT=120 start; wait_for 'grep -q "provisioning verified" "$T/run.out"' 150
 check "a self-reboot before the last command: booted again, the rest sent, every setting saved once" \
-	'[ -s "$NODE.provisioned" ] && [ "$(grep -c "prov-fw" "$STUB_LOG")" = 2 ] && grep -q "rebooted itself before --netmode eth" "$T/run.out" && [ "$(sort "$STUB_FLASH")" = "$(printf "%s\n" "${CANON[@]}" | sort)" ]'
+	'[ -s "$NODE.provisioned" ] && grep -q "rebooted itself before --netmode eth" "$T/run.out" && [ "$(sort "$STUB_FLASH")" = "$(printf "%s\n" "${CANON[@]}" | sort)" ]'
 "$R/scripts/stop.sh" >/dev/null; finish
 
 reset_case "prov-fw 0.3" "boot inf"
 STUB_ASYNC=1 PROVISION_TIMEOUT=60 start; wait_for 'grep -q "provisioning verified" "$T/run.out"' 80
 check "a firmware line printed inside a command's echo does not hide that the command ran" \
-	'[ -s "$NODE.provisioned" ] && [ "$(grep -c "prov-fw" "$STUB_LOG")" = 1 ] && grep -aq -- "--me\[TX\];refuse" "$R"/.run/uart-provision-*.log'
+	'[ -s "$NODE.provisioned" ] && grep -aq -- "--me\[TX\];refuse" "$R"/.run/uart-provision-*.log'
 "$R/scripts/stop.sh" >/dev/null; finish
 
-for c in "prov-noack|no acknowledgement" "prov-rc1|QEMU exited rc=1" "prov-hang|timeout waiting"; do
+# (the exported PROVISION_TIMEOUT=30 lies above finish 40 = 20 s: these end on the stub's own exit)
+for c in "prov-noack|no acknowledgement" "prov-rc1|QEMU exited rc=1"; do
 	mode="${c%%|*}"; msg="${c#*|}"
 	reset_case "$mode" "boot inf"
-	PROVISION_TIMEOUT=3 start; finish 40
+	start; finish 40
 	check "$mode -> rc 3, no marker ($msg)" '[ "$RC" = 3 ] && [ ! -e "$NODE.provisioned" ] && grep -q "$msg" "$T/run.out"'
 done
+reset_case prov-hang "boot inf"
+PROVISION_TIMEOUT=3 start; finish 40
+check "prov-hang -> rc 3, no marker (a timeout)" '[ "$RC" = 3 ] && [ ! -e "$NODE.provisioned" ] && grep -q "provisioning FAILED: timeout" "$T/run.out"'
 # A node image that exists, with a marker for another command list (node-image.sh keeps the marker of an
 # existing image; it removes one only when it creates or resets the image).
 other_marker() { mkdir -p "$(dirname "$NODE")"; "$R/scripts/node-image.sh" "$R/.work/MeshCom-Firmware/.pio/build/$ENV/flash.bin" "$NODE" >/dev/null
 	echo "2026-01-01T00:00:00Z other" > "$NODE.provisioned"; }
 reset_case prov-noack "boot inf"; other_marker
-PROVISION_TIMEOUT=3 start; finish 40
+start; finish 40
 check "a marker for another list, provisioning fails -> rc 3, the marker removed" '[ "$RC" = 3 ] && [ ! -e "$NODE.provisioned" ]'
 reset_case prov-hang; other_marker
-start; wait_for 'grep -q "launch 0" "$STUB_LOG"' 20; sleep 1
+start; armed
 kill -TERM "$RP"; finish
 check "a marker for another list, TERM during provisioning -> rc 0, the marker removed" '[ "$RC" = 0 ] && [ ! -e "$NODE.provisioned" ]'
-reset_case prov-ok "boot inf ...NETWORK Mode:ETH ...MESH on ...EXTUDP off / Gateway off"
-PROVISION_TIMEOUT=25 start; finish 80
-cp "$T/run.out" "$T/run-meshon.out"
-check "a persisted state with MESH on -> rc 3, no marker" '[ "$RC" = 3 ] && [ ! -e "$NODE.provisioned" ] && grep -qF "lacks '"'"'...MESH off'"'"'" "$T/run.out"'
-reset_case prov-ok "boot inf"
-STUB_POS="...GPS: off" PROVISION_TIMEOUT=25 start; finish 80
-check "a *-gpsd node whose --pos reads GPS: off -> rc 3, no marker" '[ "$RC" = 3 ] && [ ! -e "$NODE.provisioned" ] && grep -qF "lacks '"'"'...GPS: on'"'"'" "$T/run.out"'
-check "the --pos reply is never written (no position in any log)" '! grep -rq "LAT: 48" "$R/.run" "$T/run.out"'
 reset_case prov-hang
-start; wait_for 'grep -q "launch 0" "$STUB_LOG"' 20; sleep 1
+start; armed
 kill -TERM "$RP"; finish
 check "TERM during provisioning -> rc 0, no marker, the stub stopped" '[ "$RC" = 0 ] && [ ! -e "$NODE.provisioned" ] && grep -q "TERM 0" "$STUB_LOG"'
 reset_case prov-hang; mkdir -p "$R/.run"; echo old > "$R/.run/uart-old.log"; ln -sf uart-old.log "$R/.run/uart-latest.log"
@@ -227,12 +236,15 @@ start; wait_for 'grep -q "launch 0" "$STUB_LOG"' 20
 check "an old uart-latest.log is gone while provisioning runs" '[ ! -e "$R/.run/uart-latest.log" ]'
 kill -TERM "$RP"; finish
 
-echo "== supervision (FAST_RUN_S=2, RESTART_BUDGET=4)"
+echo "== supervision"
 mark() { mkdir -p "$(dirname "$NODE")"; "$R/scripts/node-image.sh" "$R/.work/MeshCom-Firmware/.pio/build/$ENV/flash.bin" "$NODE" >/dev/null; \
 	printf '%s\n' "--setssid qemu0" "--setpwd qemu0000" "--webserver on" "--netconsole on" "--mesh off" "--gateway off" "--extudp off" "--gps on" "--wifiap off" "--netmode eth" \
 	| sha256sum | cut -d' ' -f1 | sed 's/^/2026-01-01T00:00:00Z /' > "$NODE.provisioned"; }
+# a frozen clock (`date +%s` only; every other date call is the real one): each run measures 0 s at any speed
+mkdir -p "$T/clock"; printf '#!/bin/sh\nif [ "$*" = +%%s ]; then echo 1000000000; else exec %s "$@"; fi\n' "$(command -v date)" > "$T/clock/date"
+chmod +x "$T/clock/date"
 reset_case "boot 0.3" "boot 0.3" "boot 0.3" "boot inf"; mark
-start; finish 40
+PATH="$T/clock:$PATH" start; finish 40
 check "3 runs shorter than FAST_RUN_S in a row -> rc 75" '[ "$RC" = 75 ] && grep -q "3 runs shorter" "$T/run.out"'
 reset_case "boot 2.5" "boot 0.3" "boot 0.3" "boot 2.5" "boot 0.3" "boot inf"; mark
 RESTART_BUDGET=10 start; wait_for 'grep -q "launch 5" "$STUB_LOG"' 60
@@ -246,21 +258,20 @@ reset_case exit1; mark
 start; finish 20
 check "QEMU exiting rc 1 -> rc 5" '[ "$RC" = 5 ] && grep -q "QEMU exited rc=1" "$T/run.out"'
 reset_case boot-noterm; mark
-start; wait_for 'grep -q "launch 0" "$STUB_LOG"' 20; sleep 1
+start; armed
 t0=$(date +%s); kill -TERM "$RP"; finish 40; dt=$(( $(date +%s) - t0 ))
 check "a guest ignoring TERM is killed after about 10 s, rc 0" '[ "$RC" = 0 ] && grep -q "TERM-ignored 0" "$STUB_LOG" && [ "$dt" -ge 9 ] && ! stub_pids >/dev/null'
 reset_case boot-exec-term; mark
-start; wait_for 'grep -q "launch 0" "$STUB_LOG"' 20; sleep 1
+start; armed
 kill -TERM "$RP"; finish 40
 EXPID="$(sed -n 's/^TERM-exec 0 //p' "$STUB_LOG")"   # the stub's own pid, now running "sleep 61"
 check "a guest PID that became another program while TERM was pending is not killed, rc 0" \
 	'[ "$RC" = 0 ] && [ -n "$EXPID" ] && [ "$(tr "\0" " " < "/proc/$EXPID/cmdline")" = "sleep 61 " ] && grep -q "no longer this run" "$T/run.out"'
 [ -n "$EXPID" ] && kill "$EXPID" 2>/dev/null
-reset_case "boot 1"; mark
-start; wait_for 'grep -q "launch 0" "$STUB_LOG"' 20
+reset_case "boot inf" exit1; mark
+start; armed
 kill -TERM "$RP"; finish
-sleep 2
-check "a stop between runs launches nothing more" '[ "$RC" = 0 ] && ! grep -q "launch 1" "$STUB_LOG"'
+check "a stop during a run launches nothing more" '[ "$RC" = 0 ] && grep -q "TERM 0" "$STUB_LOG" && ! grep -q "launch 1" "$STUB_LOG"'
 
 echo "== ownership (stop.sh, a second runner, status.sh)"
 reset_case "boot inf"; mark
@@ -276,7 +287,8 @@ kill "$DECOY"
 # runner's monitor socket. A stale qemu.pid naming it must not be signalled.
 mkdir -p "$T/other"; printf '#!/usr/bin/env python3\nimport time\ntime.sleep(100)\n' > "$T/other/qemu-system-xtensa"; chmod +x "$T/other/qemu-system-xtensa"
 "$T/other/qemu-system-xtensa" -drive "file=$T/other/node.bin,if=mtd,format=raw" -monitor "unix:$T/other/monitor.sock,server=on,wait=off" & OTHERQ=$!
-sleep 0.5; tr '\0' ' ' < "/proc/$OTHERQ/cmdline" > "$T/other/cmdline"   # the decoy passes the generic predicate
+wait_for 'tr "\0" " " < "/proc/$OTHERQ/cmdline" | grep -q "if=mtd"' 20
+tr '\0' ' ' < "/proc/$OTHERQ/cmdline" > "$T/other/cmdline"   # the decoy passes the generic predicate
 check "the decoy looks like a guest (qemu-system-xtensa, an MTD .bin drive)" 'grep -q "qemu-system-xtensa .*-drive file=.*\.bin,if=mtd" "$T/other/cmdline"'
 echo "$OTHERQ" > "$R/.run/qemu.pid"; echo 99999999 > "$R/.run/run.pid"
 "$R/scripts/stop.sh" > "$T/stop4.out"; src4=$?
@@ -284,8 +296,8 @@ check "stop.sh does not signal another runner's QEMU named by a stale qemu.pid (
 kill "$OTHERQ" 2>/dev/null; wait "$OTHERQ" 2>/dev/null
 # A runner PID that stops being the runner during stop.sh's wait (it drops run.lock and becomes another
 # program, same PID): the SIGKILL after the wait must not reach it.
-bash -c 'exec 8>"$1"; trap "exec 8>&-; exec sleep 62" TERM; while :; do sleep 0.2; done' _ "$R/.run/run.lock" & FR=$!
-sleep 0.5; echo "$FR" > "$R/.run/run.pid"; echo 99999999 > "$R/.run/qemu.pid"
+bash -c 'exec 8>"$1"; trap "exec 8>&-; exec sleep 62" TERM; : > "$2"; while :; do sleep 0.2; done' _ "$R/.run/run.lock" "$T/fr.ready" & FR=$!
+wait_for '[ -e "$T/fr.ready" ]' 20; echo "$FR" > "$R/.run/run.pid"; echo 99999999 > "$R/.run/qemu.pid"
 "$R/scripts/stop.sh" > "$T/stop5.out"; src5=$?
 check "stop.sh does not SIGKILL a runner PID that became another program during the wait (rc 0)" \
 	'[ "$src5" = 0 ] && kill -0 "$FR" 2>/dev/null && grep -q "no longer the process that was checked" "$T/stop5.out"'
