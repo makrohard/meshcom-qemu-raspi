@@ -89,11 +89,12 @@ if m.startswith("prov"):
     if m == "prov-fw":
         per, k = float(mode[1]), float(mode[2]) if len(mode) > 2 else 1.0
         fd, buf, reboot = sys.stdin.fileno(), b"", None
-        def tick(until):  # the reboot is checked first, also once more when the wait is over
+        def tick(until):  # one clock read a pass: a due reboot comes first, also in the pass that ends the wait
             while True:
-                if reboot is not None and time.time() >= reboot:
+                t = time.time()
+                if reboot is not None and t >= reboot:
                     note("selfreboot %d" % n); sys.exit(0)
-                if time.time() >= until: return
+                if t >= until: return
                 time.sleep(0.05)
         while True:
             if b"\n" not in buf:
@@ -159,12 +160,17 @@ reset_case() {
 	rm -rf "$R/.run" "$T/node" "$STUB_STATE" "$STUB_LOG" "$STUB_STDIN" "$STUB_FLASH"; printf '%s\n' "$@" > "$STUB_PLAN"
 }
 start() { "$R/scripts/run.sh" --env "$ENV" --qemu "$T/qemu-stub" --node-image "$NODE" > "$T/run.out" 2>&1 & RP=$!; }
-wait_for() { local i; for i in $(seq 1 "$2"); do eval "$1" 2>/dev/null && return 0; sleep 0.5; done; return 1; }
-# finish [N]: wait up to N/2 s for run.sh; one still running then is stopped and reported as rc 124
+# wait_for COND N: up to N/2 s for COND; a wait that times out is a FAIL itself (every wait here is for an event)
+wait_for() { local i; for i in $(seq 1 "$2"); do eval "$1" 2>/dev/null && return 0; sleep 0.5; done
+	bad "no event within $(( $2 / 2 )) s: $1"; return 1; }
+# finish [N]: wait up to N/2 s for run.sh; one still running then gets TERM, up to 15 s more (its stop_qemu takes up
+# to 10 s), then KILL, and is reported as rc 124
 # armed [MODE]: the stub noted "launch 0[ MODE]" (its TERM handler is set) and run.sh wrote qemu.pid (after QPID/QSTART)
 armed() { wait_for "[ -s \"\$R/.run/qemu.pid\" ] && grep -q \"launch 0${1:+ $1}\" \"\$STUB_LOG\"" 20; }
 finish() { local i; for i in $(seq 1 "${1:-60}"); do kill -0 "$RP" 2>/dev/null || break; sleep 0.5; done
-	if kill -0 "$RP" 2>/dev/null; then kill -TERM "$RP"; wait "$RP"; RC=124; else wait "$RP"; RC=$?; fi; }
+	if kill -0 "$RP" 2>/dev/null; then kill -TERM "$RP"
+		for i in $(seq 1 30); do kill -0 "$RP" 2>/dev/null || break; sleep 0.5; done
+		kill -KILL "$RP" 2>/dev/null; wait "$RP"; RC=124; else wait "$RP"; RC=$?; fi; }
 
 echo "== provisioning"
 # run.sh's PROVISION_CMDS for a *-gpsd env, in their order (the marker's sha is over this list)
@@ -270,7 +276,7 @@ kill -TERM "$RP"; finish 40
 EXPID="$(sed -n 's/^TERM-exec 0 //p' "$STUB_LOG")"   # the stub's own pid, now running "sleep 61"
 check "a guest PID that became another program while TERM was pending is not killed, rc 0" \
 	'[ "$RC" = 0 ] && [ -n "$EXPID" ] && [ "$(tr "\0" " " < "/proc/$EXPID/cmdline")" = "sleep 61 " ] && grep -q "no longer this run" "$T/run.out"'
-[ -n "$EXPID" ] && kill "$EXPID" 2>/dev/null
+[ -n "$EXPID" ] && [ "$(tr "\0" " " 2>/dev/null < "/proc/$EXPID/cmdline")" = "sleep 61 " ] && kill "$EXPID" 2>/dev/null
 reset_case "boot inf" exit1; mark
 start; armed
 kill -TERM "$RP"; finish
