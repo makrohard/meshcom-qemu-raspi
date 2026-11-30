@@ -163,7 +163,7 @@ export STUB_PLAN="$T/plan" STUB_STATE="$T/state" STUB_LOG="$T/stub.log" STUB_STD
 export FAST_RUN_S=2 RESTART_BUDGET=4 PROVISION_TIMEOUT=30
 NODE="$T/node/node-flash.bin"
 kill_stubs() { pkill -KILL -f "$T/[q]emu-stub" 2>/dev/null || true; }   # KILL: a boot-noterm stub ignores TERM
-trap kill_stubs EXIT   # no stub outlives this file, also when a run.sh died with its QEMU started
+trap kill_stubs EXIT   # also clean remaining stubs if this test exits before its final cleanup
 stub_pids() { pgrep -f "$T/[q]emu-stub"; }
 reset_case() {
 	kill_stubs
@@ -295,20 +295,21 @@ start; armed
 kill -TERM "$RP"; finish
 check "a stop during a run launches nothing more" '[ "$RC" = 0 ] && grep -q "TERM 0" "$STUB_LOG" && ! grep -q "launch 1" "$STUB_LOG"'
 # The window between launch()'s fork and QPID=$! is too short to hit by timing; a copy of run.sh holds it open at
-# a file gate (the gate ends by itself after 10 s), so the TERM lands inside it. Both launches go through it.
-sed 's|^\tQPID=\$!; |\t: > "$RUN/forked"; for _ in $(seq 1 100); do [ -e "$RUN/go" ] \&\& break; sleep 0.1; done; QPID=$!; |' \
+# a file gate, so the TERM lands inside it. Both launches go through it. The gate ends by itself after 10 s and
+# then leaves "expired": a case whose TERM came after the gate proves nothing, so the checks refuse that marker.
+sed 's|^\tQPID=\$!; |\t: > "$RUN/forked"; for _ in $(seq 1 100); do [ -e "$RUN/go" ] \&\& break; sleep 0.1; done; [ -e "$RUN/go" ] \|\| : > "$RUN/expired"; QPID=$!; |' \
 	"$REPO/scripts/run.sh" > "$R/scripts/run.sh"
 GATED="$(grep -cF ': > "$RUN/forked"; for _ in' "$R/scripts/run.sh")"
 reset_case "boot inf"; mark
 start; forked
 kill -TERM "$RP"; : > "$R/.run/go"; finish 40
 check "a stop between QEMU's fork and run.sh holding its pid still stops it, rc 0" \
-	'[ "$GATED" = 1 ] && [ "$RC" = 0 ] && grep -q "TERM 0" "$STUB_LOG" && ! stub_pids >/dev/null'
+	'[ "$GATED" = 1 ] && [ ! -e "$R/.run/expired" ] && [ "$RC" = 0 ] && grep -q "TERM 0" "$STUB_LOG" && ! stub_pids >/dev/null'
 reset_case prov-hang
 start; forked
 kill -TERM "$RP"; : > "$R/.run/go"; finish 40
 check "the same stop in the provisioning launch's window stops it, rc 0, no marker" \
-	'[ "$RC" = 0 ] && [ ! -e "$NODE.provisioned" ] && grep -q "TERM 0" "$STUB_LOG" && ! stub_pids >/dev/null'
+	'[ ! -e "$R/.run/expired" ] && [ "$RC" = 0 ] && [ ! -e "$NODE.provisioned" ] && grep -q "TERM 0" "$STUB_LOG" && ! stub_pids >/dev/null'
 cp "$REPO/scripts/run.sh" "$R/scripts/run.sh"; kill_stubs
 
 echo "== ownership (stop.sh, a second runner, status.sh)"
