@@ -25,8 +25,9 @@ check "process matches only through the two \$T-scoped helpers" '[ "$G_ALL" = 2 
 G_L="$(grep -c "wait_for 'grep -q \"launch [0]" "$0")"
 check "every wait for a first launch goes through armed() or forked()" '[ "$G_L" = 0 ]'
 # run.sh starts a background job and reads $! only in launch(), where a stop waits until the job is held.
+# A job line: a single & at the line end, optionally followed by fi or disown and by a comment.
 G_BG="$(awk '/^launch\(\) \{/ { inl = 1 }
-	{ a = ($0 ~ /[^&]&[[:space:]]*(fi)?[[:space:]]*$/); b = (index($0, "$!") > 0)
+	{ a = ($0 ~ /[^&]&[[:space:]]*((fi|disown)[[:space:]]*)?(#.*)?$/); b = (index($0, "$!") > 0)
 	  na += a; nb += b; if ((a || b) && !inl) out++ }
 	inl && /^\}/ { inl = 0 }
 	END { print na + 0, nb + 0, out + 0 }' "$REPO/scripts/run.sh")"
@@ -161,7 +162,8 @@ chmod +x "$T/qemu-stub"
 export STUB_PLAN="$T/plan" STUB_STATE="$T/state" STUB_LOG="$T/stub.log" STUB_STDIN="$T/stdin" STUB_FLASH="$T/flash"
 export FAST_RUN_S=2 RESTART_BUDGET=4 PROVISION_TIMEOUT=30
 NODE="$T/node/node-flash.bin"
-kill_stubs() { pkill -f "$T/[q]emu-stub" 2>/dev/null || true; }
+kill_stubs() { pkill -KILL -f "$T/[q]emu-stub" 2>/dev/null || true; }   # KILL: a boot-noterm stub ignores TERM
+trap kill_stubs EXIT   # no stub outlives this file, also when a run.sh died with its QEMU started
 stub_pids() { pgrep -f "$T/[q]emu-stub"; }
 reset_case() {
 	kill_stubs
@@ -292,8 +294,8 @@ reset_case "boot inf" exit1; mark
 start; armed
 kill -TERM "$RP"; finish
 check "a stop during a run launches nothing more" '[ "$RC" = 0 ] && grep -q "TERM 0" "$STUB_LOG" && ! grep -q "launch 1" "$STUB_LOG"'
-# The window between launch()'s fork and QPID=$! is microseconds; a copy of run.sh holds it open at a file gate
-# (the gate ends by itself after 10 s), so the TERM lands inside it.
+# The window between launch()'s fork and QPID=$! is too short to hit by timing; a copy of run.sh holds it open at
+# a file gate (the gate ends by itself after 10 s), so the TERM lands inside it. Both launches go through it.
 sed 's|^\tQPID=\$!; |\t: > "$RUN/forked"; for _ in $(seq 1 100); do [ -e "$RUN/go" ] \&\& break; sleep 0.1; done; QPID=$!; |' \
 	"$REPO/scripts/run.sh" > "$R/scripts/run.sh"
 GATED="$(grep -cF ': > "$RUN/forked"; for _ in' "$R/scripts/run.sh")"
@@ -302,6 +304,11 @@ start; forked
 kill -TERM "$RP"; : > "$R/.run/go"; finish 40
 check "a stop between QEMU's fork and run.sh holding its pid still stops it, rc 0" \
 	'[ "$GATED" = 1 ] && [ "$RC" = 0 ] && grep -q "TERM 0" "$STUB_LOG" && ! stub_pids >/dev/null'
+reset_case prov-hang
+start; forked
+kill -TERM "$RP"; : > "$R/.run/go"; finish 40
+check "the same stop in the provisioning launch's window stops it, rc 0, no marker" \
+	'[ "$RC" = 0 ] && [ ! -e "$NODE.provisioned" ] && grep -q "TERM 0" "$STUB_LOG" && ! stub_pids >/dev/null'
 cp "$REPO/scripts/run.sh" "$R/scripts/run.sh"; kill_stubs
 
 echo "== ownership (stop.sh, a second runner, status.sh)"
