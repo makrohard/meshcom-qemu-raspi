@@ -20,6 +20,9 @@ check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 # Process matches stay inside this run: only the two helpers below match processes, both by this run's "$T/".
 G_ALL="$(grep -cE 'p[k]ill|p[g]rep' "$0")"; G_T="$(grep -E 'p[k]ill|p[g]rep' "$0" | grep -cF '"$T/[q]emu-stub"')"
 check "process matches only through the two \$T-scoped helpers" '[ "$G_ALL" = 2 ] && [ "$G_T" = 2 ]'
+# A stop right after a launch waits in armed(): a TERM before run.sh holds the guest PID would leave the guest running.
+G_L="$(grep -c "wait_for 'grep -q \"launch [0]" "$0")"
+check "every wait for a first launch goes through armed()" '[ "$G_L" = 0 ]'
 
 for p in 12323 18083; do
 	if (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null; then echo "SKIP-REFUSED: port $p is in use (a guest running?)"; exit 1; fi
@@ -158,8 +161,8 @@ reset_case() {
 start() { "$R/scripts/run.sh" --env "$ENV" --qemu "$T/qemu-stub" --node-image "$NODE" > "$T/run.out" 2>&1 & RP=$!; }
 wait_for() { local i; for i in $(seq 1 "$2"); do eval "$1" 2>/dev/null && return 0; sleep 0.5; done; return 1; }
 # finish [N]: wait up to N/2 s for run.sh; one still running then is stopped and reported as rc 124
-# armed: the stub noted "launch 0" (its TERM handler is set) and run.sh wrote qemu.pid (after QPID/QSTART)
-armed() { wait_for '[ -s "$R/.run/qemu.pid" ] && grep -q "launch 0" "$STUB_LOG"' 20; }
+# armed [MODE]: the stub noted "launch 0[ MODE]" (its TERM handler is set) and run.sh wrote qemu.pid (after QPID/QSTART)
+armed() { wait_for "[ -s \"\$R/.run/qemu.pid\" ] && grep -q \"launch 0${1:+ $1}\" \"\$STUB_LOG\"" 20; }
 finish() { local i; for i in $(seq 1 "${1:-60}"); do kill -0 "$RP" 2>/dev/null || break; sleep 0.5; done
 	if kill -0 "$RP" 2>/dev/null; then kill -TERM "$RP"; wait "$RP"; RC=124; else wait "$RP"; RC=$?; fi; }
 
@@ -179,8 +182,8 @@ check "the --pos reply is never written (no position in any log)" 'grep -q "prov
 check "uart-latest.log points at the supervised boot" '[ "$(readlink "$R/.run/uart-latest.log")" != "" ] && ! readlink "$R/.run/uart-latest.log" | grep -q provision'
 "$R/scripts/stop.sh" > "$T/stop.out"; finish
 check "stop.sh stops the runner, which exits 0" '[ "$RC" = 0 ] && grep -q "TERM 1" "$STUB_LOG"'
-printf '%s\n' "boot inf" > "$STUB_PLAN"; rm -f "$STUB_STATE"
-start; wait_for 'grep -q "launch 0 boot" "$STUB_LOG"' 20
+printf '%s\n' "boot inf" > "$STUB_PLAN"; rm -f "$STUB_STATE" "$R/.run/qemu.pid"
+start; armed boot
 check "a second start with the marker does not provision again" '! grep -q "provisioning the node" "$T/run.out"'
 "$R/scripts/stop.sh" >/dev/null; finish
 echo "stamp other" > "$NODE.provisioned"; printf '%s\n' prov-ok "boot inf" > "$STUB_PLAN"; rm -f "$STUB_STATE"
@@ -232,7 +235,7 @@ start; armed
 kill -TERM "$RP"; finish
 check "TERM during provisioning -> rc 0, no marker, the stub stopped" '[ "$RC" = 0 ] && [ ! -e "$NODE.provisioned" ] && grep -q "TERM 0" "$STUB_LOG"'
 reset_case prov-hang; mkdir -p "$R/.run"; echo old > "$R/.run/uart-old.log"; ln -sf uart-old.log "$R/.run/uart-latest.log"
-start; wait_for 'grep -q "launch 0" "$STUB_LOG"' 20
+start; armed
 check "an old uart-latest.log is gone while provisioning runs" '[ ! -e "$R/.run/uart-latest.log" ]'
 kill -TERM "$RP"; finish
 
@@ -275,7 +278,7 @@ check "a stop during a run launches nothing more" '[ "$RC" = 0 ] && grep -q "TER
 
 echo "== ownership (stop.sh, a second runner, status.sh)"
 reset_case "boot inf"; mark
-start; wait_for 'grep -q "launch 0" "$STUB_LOG"' 20
+start; armed
 "$R/scripts/run.sh" --env "$ENV" --qemu "$T/qemu-stub" --node-image "$T/other/node.bin" > "$T/run2.out" 2>&1; rc2=$?
 check "a second run.sh in the same checkout is refused" '[ "$rc2" = 1 ] && grep -q "another run.sh" "$T/run2.out"'
 sleep 100 & DECOY=$!
@@ -329,7 +332,7 @@ FAKE_LDD="$LIBC"'\tlibfoo.so.9 => not found\n\tlibslirp.so.0 => not found\n\tlib
 check "several missing libraries are all named; libslirp0's command also when it is not the first" \
 	'[ "$RC" = 1 ] && grep -q "cannot load libfoo.so.9 libslirp.so.0 libbar.so.2 " "$T/run.out" && grep -qx "Install with: sudo apt-get install -y libslirp0" "$T/run.out" && [ ! -s "$STUB_LOG" ]'
 reset_case "boot inf"
-FAKE_LDD="$LIBC" PATH="$T/fakebin:$PATH" start; wait_for 'grep -q "launch 0" "$STUB_LOG"' 20
+FAKE_LDD="$LIBC" PATH="$T/fakebin:$PATH" start; armed
 check "a complete closure starts the guest (a slirp the binary links statically is no host prerequisite)" 'grep -q "launch 0" "$STUB_LOG"'
 "$R/scripts/stop.sh" >/dev/null; finish
 
