@@ -182,8 +182,9 @@ echo "[run] net-console: 127.0.0.1:$CON_PORT"
 
 # --- Supervisor -------------------------------------------------------------------------------------
 # A guest reset under -no-reboot ends QEMU with rc 0 and no signal: that is a restart. TERM/INT latch
-# STOP; QEMU gets TERM, 10 s, then KILL. EXIT CODES: 0 stopped · 1 setup error · 2 usage · 3 provisioning
-# failed · 5 QEMU exited with an error · 75 restart limit (3 runs < 60 s in a row, or > 10 restarts/hour).
+# STOP (one during a launch waits until the new QEMU is held); QEMU gets TERM, 10 s, then KILL.
+# EXIT CODES: 0 stopped · 1 setup error · 2 usage · 3 provisioning failed · 5 QEMU exited with an error ·
+# 75 restart limit (3 runs < 60 s in a row, or > 10 restarts/hour).
 STOP=0
 QPID=""; QSTART=""
 # start_of PID: the process's start time (/proc/PID/stat field 22); empty once it is gone.
@@ -217,9 +218,11 @@ trap on_signal TERM INT
 qemu_alive() { [ -n "$QPID" ] && kill -0 "$QPID" 2>/dev/null; }
 # launch LOG [stdin-fd]: start QEMU in the background, its UART0 appended to LOG.
 launch() {
+	PENDING=""; trap 'PENDING=1' TERM INT   # a stop before QPID/QSTART hold the new QEMU waits for them
 	if [ -n "${2:-}" ]; then "${QEMU_CMD[@]}" <&"$2" >> "$1" 2>&1 &
 	else "${QEMU_CMD[@]}" >> "$1" 2>&1 & fi
 	QPID=$!; QSTART="$(start_of "$QPID")"
+	trap on_signal TERM INT; [ -z "$PENDING" ] || on_signal
 	put "$RUN/qemu.pid" "$QPID"
 	echo "[run] QEMU pid $QPID, UART log $1"
 }

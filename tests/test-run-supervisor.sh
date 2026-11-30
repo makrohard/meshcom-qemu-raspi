@@ -20,9 +20,17 @@ check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 # Process matches stay inside this run: only the two helpers below match processes, both by this run's "$T/".
 G_ALL="$(grep -cE 'p[k]ill|p[g]rep' "$0")"; G_T="$(grep -E 'p[k]ill|p[g]rep' "$0" | grep -cF '"$T/[q]emu-stub"')"
 check "process matches only through the two \$T-scoped helpers" '[ "$G_ALL" = 2 ] && [ "$G_T" = 2 ]'
-# A stop right after a launch waits in armed(): a TERM before run.sh holds the guest PID would leave the guest running.
+# A stop right after a launch waits in armed() (the stub's TERM handler is set, run.sh wrote qemu.pid);
+# forked() is the one wait inside the launch window.
 G_L="$(grep -c "wait_for 'grep -q \"launch [0]" "$0")"
-check "every wait for a first launch goes through armed()" '[ "$G_L" = 0 ]'
+check "every wait for a first launch goes through armed() or forked()" '[ "$G_L" = 0 ]'
+# run.sh starts a background job and reads $! only in launch(), where a stop waits until the job is held.
+G_BG="$(awk '/^launch\(\) \{/ { inl = 1 }
+	{ a = ($0 ~ /[^&]&[[:space:]]*(fi)?[[:space:]]*$/); b = (index($0, "$!") > 0)
+	  na += a; nb += b; if ((a || b) && !inl) out++ }
+	inl && /^\}/ { inl = 0 }
+	END { print na + 0, nb + 0, out + 0 }' "$REPO/scripts/run.sh")"
+check "run.sh starts a background job and reads \$! only in launch()" '[ "$G_BG" = "2 1 0" ]'
 
 for p in 12323 18083; do
 	if (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null; then echo "SKIP-REFUSED: port $p is in use (a guest running?)"; exit 1; fi
@@ -167,6 +175,9 @@ wait_for() { local i; for i in $(seq 1 "$2"); do eval "$1" 2>/dev/null && return
 # to 10 s), then KILL, and is reported as rc 124
 # armed [MODE]: the stub noted "launch 0[ MODE]" (its TERM handler is set) and run.sh wrote qemu.pid (after QPID/QSTART)
 armed() { wait_for "[ -s \"\$R/.run/qemu.pid\" ] && grep -q \"launch 0${1:+ $1}\" \"\$STUB_LOG\"" 20; }
+# forked: a gated run.sh copy is inside launch()'s window (QEMU forked, its pid not yet held) and the stub's TERM
+# handler is set
+forked() { wait_for '[ -e "$R/.run/forked" ] && grep -q "launch 0" "$STUB_LOG"' 20; }
 finish() { local i; for i in $(seq 1 "${1:-60}"); do kill -0 "$RP" 2>/dev/null || break; sleep 0.5; done
 	if kill -0 "$RP" 2>/dev/null; then kill -TERM "$RP"
 		for i in $(seq 1 30); do kill -0 "$RP" 2>/dev/null || break; sleep 0.5; done
@@ -281,6 +292,17 @@ reset_case "boot inf" exit1; mark
 start; armed
 kill -TERM "$RP"; finish
 check "a stop during a run launches nothing more" '[ "$RC" = 0 ] && grep -q "TERM 0" "$STUB_LOG" && ! grep -q "launch 1" "$STUB_LOG"'
+# The window between launch()'s fork and QPID=$! is microseconds; a copy of run.sh holds it open at a file gate
+# (the gate ends by itself after 10 s), so the TERM lands inside it.
+sed 's|^\tQPID=\$!; |\t: > "$RUN/forked"; for _ in $(seq 1 100); do [ -e "$RUN/go" ] \&\& break; sleep 0.1; done; QPID=$!; |' \
+	"$REPO/scripts/run.sh" > "$R/scripts/run.sh"
+GATED="$(grep -cF ': > "$RUN/forked"; for _ in' "$R/scripts/run.sh")"
+reset_case "boot inf"; mark
+start; forked
+kill -TERM "$RP"; : > "$R/.run/go"; finish 40
+check "a stop between QEMU's fork and run.sh holding its pid still stops it, rc 0" \
+	'[ "$GATED" = 1 ] && [ "$RC" = 0 ] && grep -q "TERM 0" "$STUB_LOG" && ! stub_pids >/dev/null'
+cp "$REPO/scripts/run.sh" "$R/scripts/run.sh"; kill_stubs
 
 echo "== ownership (stop.sh, a second runner, status.sh)"
 reset_case "boot inf"; mark
