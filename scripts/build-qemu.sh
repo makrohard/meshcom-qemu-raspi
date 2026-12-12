@@ -29,8 +29,8 @@
 set -eu
 
 # ---- pinned source (immutable) ----------------------------------------------------------------------
-QEMU_TAG="esp-develop-9.2.2-20260417"
-QEMU_COMMIT="40edccac415693c5130f91c01d84176ae6008566"   # peeled commit of refs/tags/$QEMU_TAG
+QEMU_TAG="esp-develop-9.2.2-20261109"
+QEMU_COMMIT="7411393a2f61e6f0b05af00276d30780769e0839"   # peeled commit of refs/tags/$QEMU_TAG
 QEMU_REMOTE="https://github.com/espressif/qemu.git"
 TARGET_LIST="xtensa-softmmu"
 EXPECT_MACHINE="esp32"

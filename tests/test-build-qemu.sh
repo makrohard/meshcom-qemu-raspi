@@ -27,7 +27,7 @@ GATE_CANDIDATES=(
 GATE=""
 for g in "${GATE_CANDIDATES[@]}"; do [ -n "$g" ] && [ -f "$g" ] && GATE="$g" && break; done
 
-COMMIT="40edccac415693c5130f91c01d84176ae6008566"
+COMMIT="7411393a2f61e6f0b05af00276d30780769e0839"
 fail=0
 pass() { echo "  ok:   $1"; }
 bad()  { echo "  FAIL: $1" >&2; fail=1; }

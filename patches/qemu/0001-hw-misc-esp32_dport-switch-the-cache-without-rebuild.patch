@@ -1,4 +1,4 @@
-From 93a61de409d92366e6e553f5d8753b1f2286a7d2 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: makrohard <410733@gmail.com>
 Date: Fri, 25 Sep 2026 20:01:46 +0200
 Subject: [PATCH] hw/misc/esp32_dport: switch the cache without rebuilding the
@@ -227,10 +227,10 @@ index 1bb2435f48..5f58642772 100644
  }
  
 diff --git a/hw/xtensa/esp32.c b/hw/xtensa/esp32.c
-index e0004700f1..0b0c33009d 100644
+index c3cf32e030..e44a065967 100644
 --- a/hw/xtensa/esp32.c
 +++ b/hw/xtensa/esp32.c
-@@ -354,19 +354,16 @@ static void esp32_soc_realize(DeviceState *dev, Error **errp)
+@@ -363,19 +363,16 @@ static void esp32_soc_realize(DeviceState *dev, Error **errp)
      if (s->dport.flash_blk) {
          for (int i = 0; i < ESP32_CPU_COUNT; ++i) {
              Esp32CacheRegionState *drom0 = &s->dport.cache_state[i].drom0;
@@ -253,8 +253,8 @@ index e0004700f1..0b0c33009d 100644
          }
          init_cache_err = true;
      }
-@@ -574,7 +571,8 @@ static void esp32_soc_init(Object *obj)
-         s->cpu[i].env.sregs[PRID] = cpuid[i];
+@@ -589,7 +586,8 @@ static void esp32_soc_init(Object *obj)
+         qdev_connect_clock_in(DEVICE(&s->cpu[i]), "clk-in", s->cpu_clk);
  
          snprintf(name, sizeof(name), "cpu%d-mem", i);
 -        memory_region_init(&s->cpu_specific_mem[i], NULL, name, UINT32_MAX);
@@ -311,5 +311,5 @@ index 3dfc0ab4ce..fd8b6a4d65 100644
  #define ESP32_DPORT_APPCPU_STALL_GPIO   "appcpu-stall"
  #define ESP32_DPORT_APPCPU_RESET_GPIO   "appcpu-reset"
 -- 
-2.55.0
+2.56.1
 

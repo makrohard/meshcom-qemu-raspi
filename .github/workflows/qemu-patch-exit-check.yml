@@ -14,7 +14,7 @@ permissions:
 env:
   TRACKING_ISSUE: '1'
   UPSTREAM_PR: '183'
-  PINNED_TAG_DATE: '20260417'
+  PINNED_TAG_DATE: '20261109'
 jobs:
   check:
     runs-on: ubuntu-latest

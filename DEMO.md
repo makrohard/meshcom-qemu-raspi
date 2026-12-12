@@ -49,4 +49,7 @@ validated against MeshCom f2b3a3496a76f327abec8b7228bce436cafe9606 on 2026-10-16
   x86_64 Linux (Fedora 43): tests/test-boot-gates.sh --main --controls --slow, all as expected;
   aarch64 Raspberry Pi 5: tests/test-boot-gates.sh --main, all as expected;
   PlatformIO 6.1.19, Arduino-ESP32 2.0.17 (ESP-IDF 4.4.7), QEMU esp-develop-9.2.2-20260417 + patches/qemu
+validated against the same MeshCom commit on 2026-12-12:
+  x86_64 Linux (Fedora 43): tests/test-boot-gates.sh --main --controls, all as expected;
+  QEMU esp-develop-9.2.2-20261109 + patches/qemu
 ```

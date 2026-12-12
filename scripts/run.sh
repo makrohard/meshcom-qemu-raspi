@@ -105,7 +105,7 @@ if printf '%s' "$QEMU_VER" | grep -q "$KNOWN_GOOD_QEMU"; then
 else
 	echo "[run] WARN: installed QEMU is: $QEMU_VER" >&2
 	echo "[run] WARN: verified build is $KNOWN_GOOD_QEMU — proceeding anyway (forward-compatible)." >&2
-	echo "[run] WARN: for the exact tested build: scripts/build-qemu.sh (esp-develop-9.2.2-20260417 + patches/qemu)" >&2
+	echo "[run] WARN: for the exact tested build: scripts/build-qemu.sh (esp-develop-9.2.2-20261109 + patches/qemu)" >&2
 fi
 [ -f "$FLASH" ] || { echo "ERROR: $FLASH not found. Run scripts/build.sh first." >&2; exit 1; }
 # --- Ownership --------------------------------------------------------------------------------------
