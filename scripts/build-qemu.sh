@@ -45,10 +45,9 @@ EXPECT_NIC="open_eth"
 # authoritative proof that no SDL/X11/Wayland/Mesa/GL/PulseAudio/ALSA library linked. slirp + pixman are
 # --enabled (fail-loud) because the emulator + meshcom's user-net require them. QEMU fetches a few
 # pinned meson subprojects (keycodemapdb + berkeley softfloat/testfloat) by git from QEMU's own mirror
-# at in-tree-pinned revisions — controlled + reproducible, NOT the PyPI danger. The genuine danger (QEMU
-# bootstrapping meson from PyPI when the SYSTEM meson is too old) is refused up front by the system-meson
-# version gate below: with a new-enough system meson QEMU's mkvenv "operates offline and does not check
-# PyPI".
+# at in-tree-pinned revisions — controlled + reproducible. Nothing comes from PyPI: QEMU 9.2 needs meson >=
+# 1.5.0, and with an older system meson its configure installs the meson wheel that the pinned commit carries
+# (python/wheels). PIP_NO_INDEX below makes pip itself refuse an index.
 CONFIGURE_FEATURE_ARGS=(
 	"--target-list=${TARGET_LIST}"
 	"--disable-sdl"
@@ -78,9 +77,6 @@ CONFIGURE_FEATURE_ARGS=(
 	# missing libgcrypt a HARD configure failure instead of a silently-broken emulator.
 	"--enable-gcrypt"
 )
-# QEMU 9.2 needs meson >= 1.5.0 (pythondeps.toml); a system meson at least this new keeps mkvenv OFFLINE
-# (no PyPI meson). Debian Trixie ships a new enough one.
-MIN_MESON="1.5.0"
 
 BIN_REL="qemu/bin/qemu-system-xtensa"
 MARKER_REL=".lhpc-qemu-built"
@@ -121,21 +117,6 @@ for c in git gcc python3 ninja meson pkg-config strip readelf sha256sum timeout 
 done
 # ldd is used by the link gate; prove it here too so the gate can never pass "silently".
 command -v ldd >/dev/null 2>&1 || { echo "ERROR: $TAG needs 'ldd' on PATH (link gate closure)" >&2; exit 3; }
-
-# System-meson version gate: QEMU 9.2 requires meson >= $MIN_MESON, AND a system meson at least this new
-# is what keeps QEMU's mkvenv offline (no PyPI meson bootstrap — the real reproducibility danger). A
-# too-old system meson is a HARD failure here; the fix is a newer SYSTEM meson, never enabling a PyPI
-# install. (FAKE builds skip the compile, so the gate is only enforced for a real build.)
-if [ -z "${LHPC_QEMU_FAKE_BUILD:-}" ]; then
-	_mver="$(meson --version 2>/dev/null | head -1)"
-	# pure-shell version compare: lowest of (found, MIN) must equal MIN.
-	_low="$(printf '%s\n%s\n' "$_mver" "$MIN_MESON" | sort -V | head -1)"
-	if [ -z "$_mver" ] || [ "$_low" != "$MIN_MESON" ]; then
-		echo "ERROR: $TAG needs system meson >= $MIN_MESON (found '${_mver:-none}'). Install a newer" >&2
-		echo "       SYSTEM meson (e.g. Debian Trixie's) — do NOT let QEMU pip-install one from PyPI." >&2
-		exit 3
-	fi
-fi
 
 # The link gate must be a readable file BEFORE we spend an hour building. It is invoked via `bash`
 # (like the manifest's meshtastic call), so an execute bit that packaging may drop is not required.
@@ -302,22 +283,10 @@ SHIM
 
 	CFG_LOG="$WORK/configure.log"
 	echo "[$TAG] configure --prefix=$PREFIX ${CONFIGURE_FEATURE_ARGS[*]}"
+	export PIP_NO_INDEX=1   # configure's pip takes meson from the checkout's python/wheels, never from PyPI
 	( cd "$BUILD" && PATH="$PATH" "$SRC/configure" --prefix="$PREFIX" "${CONFIGURE_FEATURE_ARGS[@]}" ) >"$CFG_LOG" 2>&1 || {
 		echo "ERROR: configure failed — tail:" >&2; tail -n 40 "$CFG_LOG" >&2; exit 1; }
 
-	# NO PyPI bootstrap of the build system: the real reproducibility danger is QEMU's mkvenv pip-
-	# installing meson (or ninja) from PyPI when the SYSTEM tool is too old. The version gate above
-	# prevents it; assert it here too. QEMU's OWN pinned subproject wraps (keycodemapdb, berkeley
-	# softfloat/testfloat), fetched by git from QEMU's mirror at in-tree-pinned revisions, are expected
-	# and are NOT a PyPI download.
-	if grep -Eiq 'mkvenv.*(installing|checking) .*PyPI|pip[[:space:]]+install.*(meson|ninja)|Installing collected packages.*meson|from pypi\.org' "$CFG_LOG"; then
-		echo "ERROR: configure bootstrapped a build tool from PyPI — refusing (ensure a new-enough system meson)" >&2
-		grep -Ein 'PyPI|pip install|Installing collected' "$CFG_LOG" >&2 | head -n 20
-		exit 1
-	fi
-	# Positive proof that meson stayed offline (mkvenv reports it explicitly). Absence is not fatal on
-	# its own — the negative guard above is authoritative — but log it for the record.
-	grep -qiF 'did not check PyPI' "$CFG_LOG" && echo "[$TAG] meson/mkvenv operated offline (no PyPI)"
 	# Configure summary must prove the xtensa-softmmu target.
 	if ! grep -Eq "xtensa-softmmu" "$CFG_LOG"; then
 		echo "ERROR: configure summary does not list the xtensa-softmmu target — refusing" >&2; exit 1; fi

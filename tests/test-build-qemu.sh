@@ -289,14 +289,16 @@ if [ "$rc" -eq 0 ] && _valid "$rel/qemu" && [ "$(_leftovers "$rel/qemu")" -eq 0 
 else bad "relative destination failed (rc $rc)"; tail -n 5 "$work/out.log" >&2; fi
 
 # relative destination, the REAL build path up to configure: a stub git "clones" a tree whose configure
-# records its arguments, then stops the build. configure must be reached and get an
+# records its arguments and PIP_NO_INDEX, then stops the build. configure must be reached and get an
 # absolute prefix under the working directory (with a relative dest it once got `--prefix=qemu/qemu` and
-# "…/qemu/configure: No such file or directory", because the build cd's before calling it).
+# "…/qemu/configure: No such file or directory", because the build cd's before calling it). The system meson is
+# 1.3.2 (Ubuntu 24.04's), older than QEMU needs: configure installs its own wheel, and pip must not use an index.
 rb="$work/realbin"; mkdir -p "$rb"
-printf '#!/bin/sh\necho 1.7.0\n' > "$rb/meson"; chmod +x "$rb/meson"
+printf '#!/bin/sh\necho 1.3.2\n' > "$rb/meson"; chmod +x "$rb/meson"
 cat > "$work/configure.stub" <<'CFGSTUB'
 #!/bin/sh
 echo "args=$*" > "$REC"
+echo "pip_no_index=${PIP_NO_INDEX:-}" >> "$REC"
 exit 1
 CFGSTUB
 cat > "$rb/git" <<GITSTUB
@@ -313,6 +315,9 @@ relr="$work/relreal"; mkdir -p "$relr"; rm -f "$work/configure.rec"
 if [ -f "$work/configure.rec" ] && grep -q -- "^args=--prefix=$relr/qemu/qemu " "$work/configure.rec"; then
 	pass "a relative destination reaches configure with the absolute prefix $relr/qemu/qemu"
 else bad "relative destination: configure not reached with an absolute prefix"; cat "$work/configure.rec" >&2 2>/dev/null; tail -n 3 "$work/out.log" >&2; fi
+if grep -qx "pip_no_index=1" "$work/configure.rec" 2>/dev/null; then
+	pass "with a system meson 1.3.2 configure runs, and its pip may not use an index"
+else bad "configure not reached with a system meson 1.3.2, or without PIP_NO_INDEX=1"; fi
 
 # inode preflight: a stub df answers `df -Pi` with a given inode total and free count (the real df serves
 # everything else). A total of 0 (dynamic inodes: btrfs, zfs) skips the check, as on the maintainer's
