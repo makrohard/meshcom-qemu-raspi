@@ -224,7 +224,7 @@ if [[ "$MODES" == *" --controls "* ]]; then
 	if setup "a: one line added to MeshCom's src/loop_functions.cpp" \
 		'[ -f "$FW/src/loop_functions.cpp" ] && echo "// changed" >> "$FW/src/loop_functions.cpp"'; then
 		"$ROOT/scripts/apply-overlay.sh" > "$G/apply-c.log" 2>&1; arc=$?
-		control "a  (a changed MeshCom file)" '[ "$arc" = 0 ]'
+		control "a  (a changed MeshCom file; apply-overlay rc $arc, want 4)" '[ "$arc" != 4 ]'
 	fi
 	git -C "$FW" checkout -q -- .
 	# b: a build without the hand-over (initVariant and the task; only `neth` kept): the provisioning boot

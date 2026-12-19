@@ -311,7 +311,7 @@ exit 0
 GITSTUB
 chmod +x "$rb/git"
 relr="$work/relreal"; mkdir -p "$relr"; rm -f "$work/configure.rec"
-( cd "$relr" && REC="$work/configure.rec" PATH="$rb:$PATH" bash "$BUILD" qemu --link-gate "$GATE" ) >"$work/out.log" 2>&1
+( cd "$relr" && unset PIP_NO_INDEX && REC="$work/configure.rec" PATH="$rb:$PATH" bash "$BUILD" qemu --link-gate "$GATE" ) >"$work/out.log" 2>&1
 if [ -f "$work/configure.rec" ] && grep -q -- "^args=--prefix=$relr/qemu/qemu " "$work/configure.rec"; then
 	pass "a relative destination reaches configure with the absolute prefix $relr/qemu/qemu"
 else bad "relative destination: configure not reached with an absolute prefix"; cat "$work/configure.rec" >&2 2>/dev/null; tail -n 3 "$work/out.log" >&2; fi
