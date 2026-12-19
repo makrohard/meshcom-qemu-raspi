@@ -31,6 +31,7 @@ jobs:
           fetch-depth: 0   # control l reads an old file from c2335d12 (tests/test-boot-gates.sh); a missing one is a FAIL
       - name: Packages
         run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*   # the runner image's source, unused here: its outage failed the update
           sudo apt-get update -q
           sudo apt-get install -y -q git curl build-essential cmake ninja-build pkg-config libglib2.0-dev \
             libpixman-1-dev libslirp-dev libslirp0 zlib1g-dev libgcrypt20-dev libssl-dev shellcheck python3-pip socat
