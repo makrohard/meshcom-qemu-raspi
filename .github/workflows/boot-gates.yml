@@ -28,7 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0   # the controls read c2335d12's files (tests/test-boot-gates.sh); a missing one is a FAIL
+          fetch-depth: 0   # control l reads an old file from c2335d12 (tests/test-boot-gates.sh); a missing one is a FAIL
       - name: Packages
         run: |
           sudo apt-get update -q

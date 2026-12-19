@@ -220,11 +220,11 @@ fi
 if [[ "$MODES" == *" --controls "* ]]; then
 	echo "== failing controls"
 	"$ROOT/scripts/apply-overlay.sh" > /dev/null
-	# a: an old patch hunk re-applied (hunk 14 of the former overlay patch, src/loop_functions.cpp)
-	if setup "a: the old patch extracted from history (c2335d12) and its hunk applied" \
-		'git -C "$ROOT" show c2335d12:overlay/patches/meshcom-qemu-headless.patch > "$G/old.patch" && git -C "$FW" apply --include=src/loop_functions.cpp "$G/old.patch"'; then
+	# a: a changed file of MeshCom's own
+	if setup "a: one line added to MeshCom's src/loop_functions.cpp" \
+		'[ -f "$FW/src/loop_functions.cpp" ] && echo "// changed" >> "$FW/src/loop_functions.cpp"'; then
 		"$ROOT/scripts/apply-overlay.sh" > "$G/apply-c.log" 2>&1; arc=$?
-		control "a  (a re-applied hunk)" '[ "$arc" = 0 ]'
+		control "a  (a changed MeshCom file)" '[ "$arc" = 0 ]'
 	fi
 	git -C "$FW" checkout -q -- .
 	# b: a build without the hand-over (initVariant and the task; only `neth` kept): the provisioning boot
