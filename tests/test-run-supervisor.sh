@@ -56,7 +56,8 @@ ENV=qemu-headless-extradio-gpsd
 #   prov-rc1           provisioning: CLIENT STARTED, exits 1
 #   prov-hang          provisioning: CLIENT STARTED, never ends
 #   boot SECS          a boot: Ethernet mode + console lines, a console and a web page; resets (rc 0)
-#                      after SECS (inf = never)
+#                      after SECS (inf = never). The first web request after a console close is closed
+#                      unanswered; with STUB_WEB=dead every one is
 #   boot-noterm        a boot that ignores TERM (needs KILL)
 #   boot-exec-term     a boot whose TERM turns the process into another program (same PID, no guest)
 #   exit1              QEMU fails at once (rc 1)
@@ -148,9 +149,12 @@ def console(c):
         if b"--info" in req: c.sendall(("--info\n" + info + "\n...PASSWD <secret>\n").encode())
         if b"--pos" in req: c.sendall(("--pos\n...LAT: 48.0000 N\n" + "...GPS: on" + "\n").encode())
         time.sleep(0.2)
-    finally: c.close()
+    finally: drop.set(); c.close()
+drop = threading.Event()   # like the firmware: the first web client after a console close gets no answer
 def web(c):
-    c.recv(1024); c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"); c.close()
+    c.recv(1024)
+    if drop.is_set() or os.environ.get("STUB_WEB") == "dead": drop.clear(); c.close(); return
+    c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"); c.close()
 for p, h in ((12323, console), (18083, web)):
     threading.Thread(target=serve, args=(p, h), daemon=True).start()
 out("[NET] Ethernet mode"); out("[CON ]...Console started on port 2323")
@@ -192,7 +196,7 @@ canon_sha() { printf '%s\n' "${CANON[@]}" | sha256sum | cut -d' ' -f1; }
 reset_case prov-ok "boot inf"
 start
 wait_for 'grep -q "provisioning verified" "$T/run.out"' 40
-check "a fresh node is provisioned, verified and the marker written" '[ -s "$NODE.provisioned" ]'
+check "a fresh node is provisioned, verified (the web page answers the second request) and the marker written" '[ -s "$NODE.provisioned" ]'
 check "every command reaches UART0 once, the self-reboot ones last, --netmode eth at the end" \
 	'[ "$(sed "/^$/d" "$STUB_STDIN" | sort)" = "$(printf "%s\n" "${CANON[@]}" | sort)" ] && [ "$(sed "/^$/d" "$STUB_STDIN" | tail -4 | tr "\n" "|")" = "--setssid qemu0|--setpwd qemu0000|--wifiap off|--netmode eth|" ]'
 check "the marker names the command list's sha256 (the settings, not the send order)" '[ "$(cut -d" " -f2 "$NODE.provisioned")" = "$(canon_sha)" ]'
@@ -208,6 +212,10 @@ check "a second start with the marker does not provision again" '! grep -q "prov
 echo "stamp other" > "$NODE.provisioned"; printf '%s\n' prov-ok "boot inf" > "$STUB_PLAN"; rm -f "$STUB_STATE"
 start; wait_for 'grep -q "provisioning verified" "$T/run.out"' 40
 check "a marker for another command list provisions again" 'grep -q "provisioning the node" "$T/run.out"'
+"$R/scripts/stop.sh" >/dev/null; finish
+reset_case prov-ok "boot inf"
+STUB_WEB=dead start; wait_for 'grep -q "provisioning check: web answered" "$T/run.out"' 40
+check "a web page that never answers: the check fails, no marker" '[ ! -e "$NODE.provisioned" ] && ! grep -q "provisioning verified" "$T/run.out"'
 "$R/scripts/stop.sh" >/dev/null; finish
 
 echo "== provisioning on a slow guest (the Zero 2 W: the console is read slower than one line per second)"

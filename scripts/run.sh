@@ -315,7 +315,7 @@ console_reply() {
 # --info (and --pos for a *-gpsd env) and the web page confirm the persisted settings. The replies are held
 # in variables only: --info carries a password field, --pos the position; neither is written.
 verify_persisted() {
-	local log="$1" info pos code
+	local log="$1" info pos code try
 	grep -aq '\[NET\] Ethernet mode' "$log" && grep -aq 'Console started on port 2323' "$log" || return 1
 	info="$(console_reply "--info")"
 	case "$info" in *"Console"*) ;; *) echo "[run] provisioning check: the console did not answer like MeshCom's (a console password?)" >&2; return 1 ;; esac
@@ -326,8 +326,14 @@ verify_persisted() {
 		pos="$(console_reply "--pos")"
 		case "$pos" in *'...GPS: on'*) ;; *) echo "[run] provisioning check: '--pos' lacks '...GPS: on'" >&2; return 1 ;; esac
 	fi
-	code="$(timeout 15 bash -c 'exec 4<>"/dev/tcp/127.0.0.1/$1" || exit 1; printf "GET / HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n" >&4; head -n 1 <&4' _ "$WEB_PORT" 2>/dev/null || true)"
-	case "$code" in *" 200"*) return 0 ;; *) echo "[run] provisioning check: web answered '${code%$'\r'}'" >&2; return 1 ;; esac
+	# The firmware closes a web client unanswered when it arrives within milliseconds of a console close, and the
+	# checks above just closed one: ask up to three times, 1 s apart, before the check counts as failed.
+	for try in 1 2 3; do
+		[ "$try" = 1 ] || sleep 1
+		code="$(timeout 15 bash -c 'exec 4<>"/dev/tcp/127.0.0.1/$1" || exit 1; printf "GET / HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n" >&4; head -n 1 <&4' _ "$WEB_PORT" 2>/dev/null || true)"
+		case "$code" in *" 200"*) return 0 ;; esac
+	done
+	echo "[run] provisioning check: web answered '${code%$'\r'}'" >&2; return 1
 }
 
 VERIFY=0
