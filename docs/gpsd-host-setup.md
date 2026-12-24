@@ -10,21 +10,18 @@ can undo them. The QEMU guest never touches the receiver; **gpsd alone owns
 > screenshots. The verification commands below are chosen to show fix **quality** (mode,
 > satellites, HDOP) without coordinates.
 
-## Detected environment (this host, read-only inspection)
+## What Debian 13 ships
+
+With the `gpsd` package installed (seen with 3.25 on a Raspberry Pi):
 
 | Item | Value |
 |------|-------|
-| OS | Debian GNU/Linux 13 (trixie), `aarch64` (Raspberry Pi) |
-| gpsd | 3.25 |
-| gpspipe / `gpsd-clients` | **not installed** (the relay does not need it) |
 | `gpsd.socket` | active, **loopback only**: `127.0.0.1:2947`, `[::1]:2947`, `/run/gpsd.sock` (0600) |
-| `gpsd.service` | `disabled` (socket-activated on first client) |
+| `gpsd.service` | started by the first client |
 | `/etc/default/gpsd` | `DEVICES=""`, `GPSD_OPTIONS=""`, `USBAUTO="true"` |
-| Receiver | `/dev/ttyACM0`, `crw-rw---- root dialout` |
 
-gpsd is installed and loopback-only already, but **no device is assigned** yet
-(`DEVICES=""`). The steps below assign the receiver and verify it, without exposing gpsd
-to the network.
+No device is assigned (`DEVICES=""`). The steps below assign the receiver and verify it, without
+exposing gpsd to the network. They name it `/dev/ttyACM0`; use your receiver's device.
 
 ## 1. Give gpsd the receiver
 
@@ -105,21 +102,18 @@ PY
 ```
 
 ## 5. Run the relay against gpsd
-Start the QEMU GPS target, then start the relay **promptly** (it waits for the socket with
-backoff, so you can even launch it right after `run.sh`):
+Start the relay **before** the node; it waits for the node's socket:
 ```bash
-scripts/run.sh --env qemu-headless-gpsd &     # creates .run/gps-uart1.sock
 python3 scripts/gps-relay.py --mode gpsd --gpsd 127.0.0.1:2947 \
-        --uart .run/gps-uart1.sock
+        --uart .run/gps-uart1.sock &
+scripts/run.sh --env qemu-headless-gpsd     # creates .run/gps-uart1.sock
 ```
 The relay connects to gpsd and to the guest UART1 socket, forwards checksum-valid NMEA,
 and reconnects if either restarts. It never logs coordinates.
 
-> Timing note: the firmware's GPS init is one-shot — it marks the GPS "detected" only if
-> NMEA is already arriving on UART1 when it runs (early in boot). gpsd streams NMEA
-> continuously once a device is attached (even before a fix), so starting the relay
-> promptly ensures data is flowing in time. If you start the relay much later and GPS
-> stays inactive, restart the guest with the relay already running.
+> Why first: the firmware's GPS init is one-shot. It marks the GPS "detected" only if NMEA is already
+> arriving on UART1 early in boot. gpsd streams NMEA once a device is attached, even before a fix. If
+> GPS stays inactive, restart the node with the relay running.
 
 ## 6. Undo / disable
 ```bash

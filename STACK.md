@@ -1,7 +1,7 @@
 # MeshCom QEMU stack — overview & run guide
 
 Run the **real MeshCom firmware** under QEMU and exercise it end-to-end: web UI,
-GPS (host gpsd or synthetic fixtures), and — with the LoRaHAM Pi-HAT — real 433 MHz
+GPS (host gpsd or synthetic fixtures), and — with a 433 MHz radio — real
 TX/RX against a physical T-Deck, via the bridge and daemon.
 
 ```
@@ -17,9 +17,9 @@ TX/RX against a physical T-Deck, via the bridge and daemon.
 | Component | Local path | Repo |
 |---|---|---|
 | QEMU runner (this) | `meshcom-qemu-raspi` | https://github.com/makrohard/meshcom-qemu-raspi |
-| MeshCom firmware | fetched by `scripts/setup.sh` into `.work/` at the pinned commit (`DEFAULT_REF`) | https://github.com/icssw-org/MeshCom-Firmware (the external radio is upstream since PR #1072) |
+| MeshCom firmware | fetched by `scripts/setup.sh` into `.work/` at the pinned commit (`DEFAULT_REF`) | https://github.com/icssw-org/MeshCom-Firmware |
 | Bridge | `meshcom-loraham-bridge` | https://github.com/makrohard/meshcom-loraham-bridge |
-| LoRaHAM daemon (v111) | `loraham-daemon-hardening/loraham_daemon` | https://github.com/LoRaHAM/LoRaHAM_Daemon (branch `hardening/daemon-tests`, PR #8) |
+| LoRaHAM daemon | `LoRaHAM_Daemon/loraham_daemon` | https://github.com/makrohard/LoRaHAM_Daemon |
 
 Paths below assume the repos live under `~/src`. The overlay never modifies
 the other repos; it builds the firmware in a disposable `.work/` tree.
@@ -27,7 +27,7 @@ the other repos; it builds the firmware in a disposable `.work/` tree.
 ## Prerequisites
 
 - **Always:** PlatformIO Core (`pio`), the Espressif `qemu-system-xtensa`, `libslirp0`, `python3`; `socat` for `run.sh --xr-redirect`.
-- **For real RF only:** the LoRaHAM Pi-HAT (433 MHz), the built bridge (`meshcom-loraham-bridge/build/`), and the built daemon (`loraham_daemon`).
+- **For real RF only:** a 433 MHz radio [the daemon supports](https://github.com/makrohard/LoRaHAM_Daemon#hardware), the built bridge (`meshcom-loraham-bridge/build/`), and the built daemon (`loraham_daemon`).
 - **For real GPS only:** a u-blox on `/dev/ttyACM0` owned by host gpsd — see [docs/gpsd-host-setup.md](docs/gpsd-host-setup.md). Synthetic fixtures need none of this.
 
 ---
@@ -62,14 +62,16 @@ A first start provisions the node and restarts it once (README, *Provisioning*).
 Run each block in its own terminal; start them in this order.
 
 ```bash
-# 1) LoRaHAM daemon v111 — owns the 433 MHz radio; DIRECT TX (MeshCom does its own CSMA)
-cd ~/src/loraham-daemon-hardening/loraham_daemon
-./loraham_daemon --radio 433 --tx-mode-433 direct -d          # logs: /tmp/lora_daemon.log
+# 1) LoRaHAM daemon — owns the 433 MHz radio; --hw names the board
+mkdir -p ~/loraham-run && chmod 700 ~/loraham-run
+cd ~/src/LoRaHAM_Daemon/loraham_daemon
+LORAHAM_SOCKET_DIR=~/loraham-run LORAHAM_RUNTIME_DIR=~/loraham-run \
+  ./loraham_daemon --radio 433 --hw loraham
 ```
 
 ```bash
 # 2) Shared HMAC secret (kept OUT of git) — used by the firmware build AND the bridge
-printf '%s' "$(openssl rand -hex 16)" > /tmp/xr_pw
+(umask 077; printf '%s' "$(openssl rand -hex 16)" > ~/loraham-run/xr_pw)
 ```
 
 ```bash
@@ -78,7 +80,7 @@ cd ~/src/meshcom-qemu-raspi
 scripts/setup.sh
 scripts/apply-overlay.sh
 scripts/prepare-openeth.sh
-XR_HOST=10.0.2.2 XR_PORT=7000 XR_PASSWORD="$(cat /tmp/xr_pw)" \
+XR_HOST=10.0.2.2 XR_PORT=7000 XR_PASSWORD="$(cat ~/loraham-run/xr_pw)" \
   scripts/build.sh --env qemu-headless-extradio-gpsd
 ```
 
@@ -86,7 +88,8 @@ XR_HOST=10.0.2.2 XR_PORT=7000 XR_PASSWORD="$(cat /tmp/xr_pw)" \
 # 4) Bridge — loopback only, HMAC, real-radio backend (needs the daemon's sockets)
 cd ~/src/meshcom-loraham-bridge
 ./build/meshcom-loraham-bridge --bind 127.0.0.1 --port 7000 \
-        --backend loraham --password-file /tmp/xr_pw
+        --backend loraham --max-power 14 --password-file ~/loraham-run/xr_pw \
+        --data-socket ~/loraham-run/lora433f.sock --conf-socket ~/loraham-run/loraconf433.sock
 ```
 
 ```bash
@@ -111,16 +114,15 @@ Open **http://127.0.0.1:18083/**. Expected: bridge logs `configured; radio ready
 guest gets a GPS fix (`src=[GPS]` in the UI), and messages flow to/from the T-Deck.
 
 **The T-Deck must use the same radio channel** as the node, or they won't interoperate:
-`433.175 MHz, BW 250 kHz, SF 11, CR 6, sync 0x2B, 17 dBm`.
+`433.175 MHz, BW 250 kHz, SF 11, CR 6, sync 0x2B`.
 
 ### Bring the stack down
 
 ```bash
 cd ~/src/meshcom-qemu-raspi && scripts/stop.sh   # node (+ removes the UART socket)
-# stop the relay (Ctrl-C), bridge (Ctrl-C), then the daemon:
-pkill -x loraham_daemon
-rm -f /tmp/xr_pw                                            # discard the HMAC secret
-scripts/clean.sh                                            # remove .work/ and .run/
+# stop the relay, the bridge, then the daemon (Ctrl-C in each terminal)
+rm -f ~/loraham-run/xr_pw                         # discard the HMAC secret
+scripts/clean.sh                                  # remove .work/ and .run/
 ```
 
 ## Changing settings
@@ -132,7 +134,7 @@ host-forwarded console and use `--` commands:
 nc 127.0.0.1 12323          # or: socat - TCP:127.0.0.1:12323
 --help                      # list all commands
 --setcall OE1XYZ-7          # callsign (format-checked)
---txpower 14                # TX power in dBm, 0..20 (the daemon: 2..17 on SX127x, 20 with its high-power grant)
+--txpower 14                # TX power in dBm, 0..20, never above the bridge's --max-power
 --pos                       # show position; --info shows the current config
 ```
 
@@ -149,21 +151,17 @@ different partition table starts from defaults, and says so. The node's MAC, and
 
 ## Notes
 
-- **Daemon must run in DIRECT TX mode** (`--tx-mode-433 direct`). MeshCom does its own
-  CSMA; the daemon's default MANAGED mode gates/drops the node's packets via CAD/LBT, so
-  the T-Deck never hears them. (Runtime fix without restart: `SET TXMODE=DIRECT` to
-  `/tmp/loraconf433.sock`.)
+- **The bridge puts the daemon in MANAGED TX mode** at every connect: the daemon listens before it sends, and
+  a frame that finds the channel busy for too long is not sent (`CHANNEL_BUSY`).
 - **Start the GPS relay before the node** — the firmware's GPS init is one-shot, so NMEA
   must be flowing when it runs (the relay waits for the UART socket, so launch it first).
 - **TX power starts at 14 dBm** (`overlay/variants/qemu-headless/configuration.h`); `--txpower` takes 0..20, the
   chip union. The node's stored TX power is sent at XR connect and re-synced after a runtime `--txpower` change, and
   the daemon refuses a CONFIGURE outside its radio's range: SX127x 2..17 (17 is the PA_BOOST maximum; below 2 the chip
-  drives RFO, not the antenna pin), 20 only with the daemon's high-power grant; SX1262 0..20. A node set outside its
-  radio's range has no radio until a valid power is set.
+  drives RFO, not the antenna pin), 20 only with the daemon's high-power grant; SX1262 0..20. The bridge
+  refuses a power above its `--max-power`. A refused node has no radio until a valid power is set.
 - **gpsd stays loopback-only**; the relay only reads `127.0.0.1:2947` or a fixture and
   never touches `/dev/ttyACM0`. Fixtures are synthetic; never commit real coordinates.
 - **Spectrum scan is not available under QEMU** — it sweeps RSSI off a local SX126x chip
   the emulated node doesn't have (and the external-radio path can't carry a chip-level
-  scan). The web page shows a clear notice instead of erroring; use a physical T-Deck.
-- The default `qemu-headless` and `qemu-headless-extradio` targets are unchanged by the
-  GPS work; GPS code exists only in the `…-gpsd` targets.
+  scan). The page answers after about 10 s without a scan.
