@@ -19,18 +19,25 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - name: Check Espressif for the change
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
+          . .github/scripts/retry.sh
+          # `gh api` prints an HTTP error's body to stdout, so only the answer of a good try is passed on.
+          read_api() { local out; out=$(gh api "$@") && printf '%s\n' "$out"; }
           msg=""
-          pr=$(gh api "repos/espressif/qemu/pulls/$UPSTREAM_PR" --jq '"\(.state) merged=\(.merged)"')
+          pr=$(retry 3 read_api "repos/espressif/qemu/pulls/$UPSTREAM_PR" --jq '"\(.state) merged=\(.merged)"')
           echo "PR #$UPSTREAM_PR: $pr"
           case "$pr" in open*) ;; *) msg="espressif/qemu#$UPSTREAM_PR is now $pr." ;; esac
-          for tag in $(gh api "repos/espressif/qemu/tags?per_page=100" --paginate --jq '.[].name' | grep -E '^esp-develop-.*-[0-9]{8}$' | sort -t- -k4); do
+          tags=$(retry 3 read_api "repos/espressif/qemu/tags?per_page=100" --paginate --jq '.[].name')
+          for tag in $(echo "$tags" | grep -E '^esp-develop-.*-[0-9]{8}$' | sort -t- -k4); do
             d=${tag##*-}; [ "$d" -gt "$PINNED_TAG_DATE" ] || continue
-            if gh api "repos/espressif/qemu/contents/hw/misc/esp32_dport.c?ref=$tag" --jq .content | base64 -d | grep -q TYPE_ESP32_CACHE_IOMMU; then
+            src=$(retry 3 read_api "repos/espressif/qemu/contents/hw/misc/esp32_dport.c?ref=$tag" --jq .content)
+            code=$(echo "$src" | base64 -d)   # a step of its own: an answer that is no base64 ends the run
+            if echo "$code" | grep TYPE_ESP32_CACHE_IOMMU >/dev/null; then
               msg="$msg Release tag $tag contains the change: drop patches/qemu/ and pin $tag (steps in patches/qemu/README.md)."
             else
               echo "tag $tag: does not contain the change"
@@ -38,7 +45,8 @@ jobs:
           done
           [ -n "$msg" ] || { echo "nothing new"; exit 0; }
           body="exit-check: $msg"
-          if gh api "repos/$GITHUB_REPOSITORY/issues/$TRACKING_ISSUE/comments" --paginate --jq '.[].body' | grep -qxF "$body"; then
+          posted=$(retry 3 read_api "repos/$GITHUB_REPOSITORY/issues/$TRACKING_ISSUE/comments" --paginate --jq '.[].body')
+          if echo "$posted" | grep -xF "$body" >/dev/null; then
             echo "already reported"; exit 0
           fi
           gh api "repos/$GITHUB_REPOSITORY/issues/$TRACKING_ISSUE/comments" -f body="$body" >/dev/null
