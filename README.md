@@ -70,7 +70,7 @@ The full daemon + bridge + QEMU stack: [STACK.md](STACK.md).
 ## Tests
 - Quick, no QEMU: `tests/test-apply-overlay.sh`, `tests/test-run-supervisor.sh`, `tests/test-run-instance.sh`, `tests/test-node-image.sh`,
   `tests/test-node-efuse.sh`, `tests/test-setup-src.sh`, `tests/test-build-qemu.sh`, `tests/test-fetch-qemu.sh`,
-  `tests/test-boot-gates.sh --self-test` (its shared predicates on failed reads, a late recovery, a missing node).
+  `tests/test-boot-gates.sh --self-test` (its shared predicates on failed reads, a late recovery, a missing node, a missing or misplaced address).
 - Slow, the real firmware: `BRIDGE=<meshcom-loraham-bridge> QEMU_BIN=<qemu-system-xtensa> tests/test-boot-gates.sh
   --main --controls --slow` builds the four envs, provisions a fresh node and checks the network, console,
   web, external radio, GPS, MTU, settings, restarts and link loss; `--controls` proves most checks can fail.

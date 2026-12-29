@@ -53,7 +53,7 @@ ready_with_address() { local p r; p=$(grep -aoE 'ethmode: IP .* reported \([0-9]
 	[ -n "$r" ] && ! grep -aqE '\[ETH\] init|eth\.(state link=|fail)' "$1" && [ -n "$p" ] && [ "$p" -lt "$r" ]; }
 # dhcp_after_clear FILE: upstream's own path got an address after the test build cleared the flag (gate b')
 dhcp_after_clear() { sed -n '/TEST: node_hasIPaddress cleared/,$p' "$1" | grep -aqE '\[ETH\] DHCP IP|eth\.state mode=dhcp ip='; }
-# --self-test: the predicates above on fixed inputs (failed reads, a late recovery, a missing node); no QEMU.
+# --self-test: the predicates above on fixed inputs (failed reads, a late recovery, a missing node, a missing or misplaced address); no QEMU.
 if [ "${1:-}" = --self-test ]; then
 	gate "sat_reply: one SAT line" 'sat_reply "SAT: 7 - fix"'
 	gate "sat_reply: no fix" 'sat_reply "SAT: 0 - nofix"'
@@ -82,8 +82,8 @@ if [ "${1:-}" = --self-test ]; then
 	gate "ready_with_address rejects a boot that was ready without an address" '! ready_with_address "$G/log"'
 	CLEAR="[QEMU]...TEST: node_hasIPaddress cleared (8000 ms)"
 	for r in "[ETH] DHCP IP: 10.0.2.15" "~1 9.120 40 I eth.state mode=dhcp ip=10.0.2.15"; do
-		printf '%s\n' "$CLEAR" "$r" > "$G/log"
-		gate "dhcp_after_clear (${r%% *}): the address came after the clear" 'dhcp_after_clear "$G/log"'
+		printf '%s\n' "$CLEAR" "$r" > "$G/log"; printf '%s\n' "$r" "$CLEAR" "$r" > "$G/log2"
+		gate "dhcp_after_clear (${r%% *}): the address came after the clear" 'dhcp_after_clear "$G/log" && dhcp_after_clear "$G/log2"'
 		printf '%s\n' "$r" "$CLEAR" > "$G/log"
 		gate "dhcp_after_clear (${r%% *}) rejects an address that only came before the clear" '! dhcp_after_clear "$G/log"'
 	done
@@ -185,7 +185,7 @@ if [[ "$MODES" == *" --main "* ]]; then
 	gate "j  provisioned and verified (marker written)" '[ -s "$NODE.provisioned" ]'
 	B1="$(UARTLOG)"
 	waitfor 'grep -aq "ethmode: IP .* reported" "$B1"' 60      # the line is written from 5 s of uptime on
-	gate "b  the ready line has the address, no own Ethernet start ran, the address came before that line (first boot)" 'ready_with_address "$B1"'
+	gate "b  the ready line has the address flag set, no own Ethernet start ran, the address came before that line (first boot)" 'ready_with_address "$B1"'
 	pre_ap="$(grep -acE 'WIFIAP starting|wifi\.state to=ap' "$B1")"
 	console "--setcall $CALL" 'Call:\S+ Short:\S+ set' > "$G/setcall.txt"
 	waitfor 'grep -q "restart #1" "$G/run.log"' 180
@@ -194,7 +194,7 @@ if [[ "$MODES" == *" --main "* ]]; then
 	gate "j  --setcall -> one supervised restart, AP flag off, web 200, callsign kept" \
 		'grep -q "Call:" "$G/setcall.txt" && [ "$pre_ap" -ge 1 ] && [ "$(grep -acE "WIFIAP starting|wifi\.state to=ap" "$B2")" = 0 ] && [ "$jweb" = 0 ] && grep -aqE "(BLE-Name <|ble\.state to=on name=\").*-${CALL%-*}-" "$B2"'
 	waitfor 'grep -aq "ethmode: IP .* reported" "$B2"' 60
-	gate "b  the ready line has the address, no own Ethernet start ran, the address came before that line (restart)" 'ready_with_address "$B2"'
+	gate "b  the ready line has the address flag set, no own Ethernet start ran, the address came before that line (restart)" 'ready_with_address "$B2"'
 	waitfor '[ "$(web)" = 200 ]' 30; cweb=$?
 	gate "c  web 200, console banner and authenticated" '[ "$cweb" = 0 ] && console_ok && grep -aqE "Client authenticated|io\.console what=auth_ok" "$B2"'
 	sleep 45; cp "$G/tap.log" "$G/tap-control.log"
