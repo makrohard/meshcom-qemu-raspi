@@ -51,6 +51,8 @@ ready_with_address() { local p r; p=$(grep -aoE 'ethmode: IP .* reported \([0-9]
 	r=$(grep -aoE '\[BOOT\];ready;ms;[0-9]+;ip;1|^~1 [0-9]+\.[0-9]{3} .* sys\.ready has_ip=1' "$1" | head -1 \
 		| sed -E 's/^\[BOOT\];ready;ms;([0-9]+);ip;1$/\1/; s/^~1 ([0-9]+)\.([0-9]{3}) .*/\1\2/'); \
 	[ -n "$r" ] && ! grep -aqE '\[ETH\] init|eth\.(state link=|fail)' "$1" && [ -n "$p" ] && [ "$p" -lt "$r" ]; }
+# dhcp_after_clear FILE: upstream's own path got an address after the test build cleared the flag (gate b')
+dhcp_after_clear() { sed -n '/TEST: node_hasIPaddress cleared/,$p' "$1" | grep -aqE '\[ETH\] DHCP IP|eth\.state mode=dhcp ip='; }
 # --self-test: the predicates above on fixed inputs (failed reads, a late recovery, a missing node); no QEMU.
 if [ "${1:-}" = --self-test ]; then
 	gate "sat_reply: one SAT line" 'sat_reply "SAT: 7 - fix"'
@@ -74,6 +76,16 @@ if [ "${1:-}" = --self-test ]; then
 		gate "ready_with_address ($name): the address came before the ready line" 'ready_with_address "$G/log"'
 		printf "%s\n$line\n" "$IP" "$early" > "$G/log"
 		gate "ready_with_address ($name) rejects an address after the ready line" '! ready_with_address "$G/log"'
+	done
+	printf '%s\n' "$IP" "~1 0.736 2 I sys.boot reset=1 cause=POWERON" "~1 8.031 24 I sys.ready what=client" \
+		"~1 8.533 26 I sys.ready has_ip=0" > "$G/log"
+	gate "ready_with_address rejects a boot that was ready without an address" '! ready_with_address "$G/log"'
+	CLEAR="[QEMU]...TEST: node_hasIPaddress cleared (8000 ms)"
+	for r in "[ETH] DHCP IP: 10.0.2.15" "~1 9.120 40 I eth.state mode=dhcp ip=10.0.2.15"; do
+		printf '%s\n' "$CLEAR" "$r" > "$G/log"
+		gate "dhcp_after_clear (${r%% *}): the address came after the clear" 'dhcp_after_clear "$G/log"'
+		printf '%s\n' "$r" "$CLEAR" > "$G/log"
+		gate "dhcp_after_clear (${r%% *}) rejects an address that only came before the clear" '! dhcp_after_clear "$G/log"'
 	done
 	rm -rf "$G"
 	echo "---"; [ "$FAILS" = 0 ] && { echo "SELF-TEST OK"; exit 0; } || { echo "FAILURES: $FAILS"; exit 1; }
@@ -136,8 +148,6 @@ stop_all() {
 	[ -n "$TP" ] && kill "$TP" 2>/dev/null; [ -n "$BP" ] && kill "$BP" 2>/dev/null; wait 2>/dev/null; TP=""; BP=""
 }
 trap stop_all EXIT
-# order L1 L2 FILE: line L1 occurs before L2
-order() { local a b; a=$(grep -anm1 -- "$1" "$3" | cut -d: -f1); b=$(grep -anm1 -- "$2" "$3" | cut -d: -f1); [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]; }
 
 # uart_load SOCK: write the NMEA fixture to SOCK unpaced for 90 s while 8 probes (web 200 + console banner)
 # run. Sets bl_rc (the writer's exit), bl_bytes (bytes written), inload (1 = the writer still ran after the
@@ -175,7 +185,7 @@ if [[ "$MODES" == *" --main "* ]]; then
 	gate "j  provisioned and verified (marker written)" '[ -s "$NODE.provisioned" ]'
 	B1="$(UARTLOG)"
 	waitfor 'grep -aq "ethmode: IP .* reported" "$B1"' 60      # the line is written from 5 s of uptime on
-	gate "b  [BOOT];ready with ip;1, no [ETH] init, address published before it (first boot)" 'ready_with_address "$B1"'
+	gate "b  the ready line has the address, no own Ethernet start ran, the address came before that line (first boot)" 'ready_with_address "$B1"'
 	pre_ap="$(grep -acE 'WIFIAP starting|wifi\.state to=ap' "$B1")"
 	console "--setcall $CALL" 'Call:\S+ Short:\S+ set' > "$G/setcall.txt"
 	waitfor 'grep -q "restart #1" "$G/run.log"' 180
@@ -184,7 +194,7 @@ if [[ "$MODES" == *" --main "* ]]; then
 	gate "j  --setcall -> one supervised restart, AP flag off, web 200, callsign kept" \
 		'grep -q "Call:" "$G/setcall.txt" && [ "$pre_ap" -ge 1 ] && [ "$(grep -acE "WIFIAP starting|wifi\.state to=ap" "$B2")" = 0 ] && [ "$jweb" = 0 ] && grep -aqE "(BLE-Name <|ble\.state to=on name=\").*-${CALL%-*}-" "$B2"'
 	waitfor 'grep -aq "ethmode: IP .* reported" "$B2"' 60
-	gate "b  [BOOT];ready with ip;1, no [ETH] init, address published before it (restart)" 'ready_with_address "$B2"'
+	gate "b  the ready line has the address, no own Ethernet start ran, the address came before that line (restart)" 'ready_with_address "$B2"'
 	waitfor '[ "$(web)" = 200 ]' 30; cweb=$?
 	gate "c  web 200, console banner and authenticated" '[ "$cweb" = 0 ] && console_ok && grep -aqE "Client authenticated|io\.console what=auth_ok" "$B2"'
 	sleep 45; cp "$G/tap.log" "$G/tap-control.log"
@@ -193,10 +203,10 @@ if [[ "$MODES" == *" --main "* ]]; then
 		'grep -q "bridge>node CONFIG_RESULT" "$G/tap.log" && [ "$(grep -c "TX_REQUEST.*payload0=0x21" "$G/tap.log")" -gt "$(grep -c "TX_REQUEST.*payload0=0x21" "$G/tap-control.log")" ]'
 	gate "c-xr control window: no 0x21 frame before --sendpos" '! grep -q "TX_REQUEST.*payload0=0x21" "$G/tap-control.log"'
 	pos="$(console "--pos" 'SAT: [0-9]+ - (?:fix|nofix)')"; sat="$(printf '%s' "$pos" | grep -oE '[0-9]+' | head -1)"
-	gate "d  Display not found, UBLOX erkannt, --pos SAT > 0 with a fix, one RESET_REASON per boot" \
+	gate "d  no display found, GPS receiver found, --pos SAT > 0 with a fix, one reset reason per boot" \
 		'grep -aqE "Display not found|disp\.fail why=not_found" "$B2" && grep -aqE "UBLOX erkannt|gps\.detect what=ublox why=found" "$B2" && [ "${sat:-0}" -gt 0 ] && [ "${pos##* }" = fix ] && [ "$(grep -acE "\[BOOT\] RESET_REASON|sys\.boot reset=" "$B1")" = 1 ] && [ "$(grep -acE "\[BOOT\] RESET_REASON|sys\.boot reset=" "$B2")" = 1 ]'
 	code="$(web / 20 "$G/page.html")"
-	gate "f  [NET];mtu;eth;1280 and a page > 1280 B ending </html>" \
+	gate "f  the Ethernet MTU is set to 1280, and a page > 1280 B ends with </html>" \
 		'grep -aqE "\[NET\];mtu;eth;1280|sys\.mtu if=eth mtu=1280" "$B2" && [ "$code" = 200 ] && [ "$(wc -c < "$G/page.html")" -gt 1280 ] && tail -c 20 "$G/page.html" | grep -q "</html>"'
 	info="$(console "--info" '\.\.\.MESH (?:on|off)|\.\.\.EXTUDP (?:on|off)|Gateway (?:on|off)')"
 	gate "g  --info: MESH off, EXTUDP off, Gateway off" '[ "$info" = "...MESH off | ...EXTUDP off | Gateway off" ]'
@@ -319,9 +329,9 @@ if [[ "$MODES" == *" --slow-b "* ]]; then
 	setup "b': the test build" 'build "$ENV" "-DQEMU_TEST_CLEAR_FLAG_MS=8000"'
 	setup "b': a copy of the provisioned node" 'prov_copy node-b2 > /dev/null'
 	start_node "$G/node-b2/node-flash.bin"; setup "b': the node answers" 'waitfor '"'"'[ "$(web)" = 200 ]'"'"' 300'
-	waitfor 'grep -aqE "\[ETH\] DHCP IP|eth\.state mode=dhcp ip=" "$(UARTLOG)"' 400
+	waitfor 'dhcp_after_clear "$(UARTLOG)"' 400
 	waitfor '[ "$(web)" = 200 ]' 30; bweb=$?
-	gate "b' a flag clear -> [ETH] DHCP IP via the stand-in, web 200" 'grep -aq "TEST: node_hasIPaddress cleared" "$(UARTLOG)" && grep -aqE "\[ETH\] DHCP IP|eth\.state mode=dhcp ip=" "$(UARTLOG)" && [ "$bweb" = 0 ]'
+	gate "b' a flag clear -> after it a DHCP address via the stand-in, web 200" 'dhcp_after_clear "$(UARTLOG)" && [ "$bweb" = 0 ]'
 	stop_all
 	# b' control: without the stand-in headers the build fails
 	mv "$FW/variants/qemu-headless/ETHClass2.h" "$G/"; build "$ENV"; src=$?
@@ -356,7 +366,7 @@ if [[ "$MODES" == *" --slow-k2 "* ]]; then
 	# rc 3 alone also comes from a guest that never booted: the firmware's own boot line must be in the
 	# provisioning UART log that run.sh's failure line names.
 	klog="$(sed -n 's/.*provisioning FAILED: .* (log: \(.*\))$/\1/p' "$G/run.log" | tail -1)"
-	setup "k2: the guest booted the firmware ([BOOT] RESET_REASON in ${klog:-no provisioning log named})" \
+	setup "k2: the guest booted the firmware (its reset reason in ${klog:-no provisioning log named})" \
 		'[ -n "$klog" ] && grep -aqE "\[BOOT\] RESET_REASON|sys\.boot reset=" "$klog"' \
 		&& gate "k  a fresh node (image created from this build) -> provisioning rc 3, no marker" \
 			'grep -q "node image: created from the build" "$G/run.log" && [ "$krc" = 3 ] && [ ! -e "$G/node-k2/node-flash.bin.provisioned" ]'
