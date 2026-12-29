@@ -249,6 +249,9 @@ PROVISION_TIMEOUT="${PROVISION_TIMEOUT:-900}"
 DEADLINE=0
 provision_fail() { echo "[run] provisioning FAILED: $1 (log: $2)" >&2; stop_qemu; exit 3; }
 
+# The firmware's lines come in two formats, "[TAG]...text" and "~1 <uptime> <number> <level> <area>.<event> ...";
+# run.sh, test.sh and status.sh read both.
+
 # provision_boot LOG: QEMU on a fresh FIFO (no bytes left from a guest that ended), until the firmware's
 # console is up in THIS boot.
 provision_boot() {
@@ -256,7 +259,7 @@ provision_boot() {
 	exec 7>&-
 	rm -f "$fifo"; mkfifo -m 600 "$fifo"; exec 7<>"$fifo"; rm -f "$fifo"
 	from=$(stat -c %s "$1"); launch "$1" 7
-	until tail -c +"$((from + 1))" "$1" | grep -aq 'CLIENT STARTED'; do
+	until tail -c +"$((from + 1))" "$1" | grep -aqE 'CLIENT STARTED|sys\.ready what=client'; do
 		qemu_alive || provision_fail "QEMU ended before the firmware started" "$1"
 		[ "$(date +%s)" -lt "$DEADLINE" ] || provision_fail "timeout before the firmware started" "$1"
 		sleep 1
@@ -264,10 +267,11 @@ provision_boot() {
 	sleep 3
 }
 
-# command_ran LOG FROM CMD: "CMD\r" in LOG after byte FROM, once the firmware's own whole "[TAG]...\n" lines
-# are taken out: they are printed between two loop passes and so can land inside a command's echo.
+# command_ran LOG FROM CMD: "CMD\r" in LOG after byte FROM, once the firmware's own whole lines are taken out: they
+# are printed between two loop passes and so can land inside a command's echo ("~1 ..." with a line end before it).
+# In one pass: that line end can be a "[TAG]" line's own, and taken first it would join that line with the echo.
 command_ran() {
-	tail -c +"$(($2 + 1))" "$1" | sed -z 's/\[[A-Z][A-Za-z0-9 _]*\][^\n]*\n//g' | grep -aqF -- "$3"$'\r'
+	tail -c +"$(($2 + 1))" "$1" | sed -zE 's/(\n?~1 [0-9]|\[[A-Z][A-Za-z0-9 _]*\])[^\n]*\n//g' | grep -aqF -- "$3"$'\r'
 }
 
 # provision: each command waits for its echoed CR before the next is sent (a slow guest reads its console
@@ -311,12 +315,12 @@ provision() {
 console_reply() {
 	timeout 20 bash -c 'exec 3<>"/dev/tcp/127.0.0.1/$2" || exit 1; sleep 2; printf "%s\r\n" "$1" >&3; timeout 8 cat <&3' _ "$1" "$CON_PORT" 2>/dev/null || true
 }
-# verify_persisted LOG: the first supervised boot shows Ethernet mode and the console, then the console's
+# verify_persisted LOG: the first supervised boot shows that the console started, then the console's
 # --info (and --pos for a *-gpsd env) and the web page confirm the persisted settings. The replies are held
 # in variables only: --info carries a password field, --pos the position; neither is written.
 verify_persisted() {
 	local log="$1" info pos code try
-	grep -aq '\[NET\] Ethernet mode' "$log" && grep -aq 'Console started on port 2323' "$log" || return 1
+	grep -aqE 'Console started on port 2323|io\.console what=start port=2323' "$log" || return 1
 	info="$(console_reply "--info")"
 	case "$info" in *"Console"*) ;; *) echo "[run] provisioning check: the console did not answer like MeshCom's (a console password?)" >&2; return 1 ;; esac
 	for t in 'NETWORK Mode:ETH' '...MESH off' '...EXTUDP off' 'Gateway off'; do

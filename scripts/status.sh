@@ -19,7 +19,7 @@ fi
 UART="$RUN/uart-latest.log"
 if [ -f "$UART" ]; then
 	echo "net    : $(grep -oE 'GOT_IP ip=[0-9.]+' "$UART" | tail -1 || echo 'no IP yet')"
-	echo "web    : $(grep -c 'WEBServer started' "$UART" 2>/dev/null || echo 0)x 'WEBServer started'; net-console: $(grep -c 'Console started on port' "$UART" 2>/dev/null || echo 0)x"
+	echo "web    : $(grep -cE 'WEBServer started|web\.state to=up' "$UART" 2>/dev/null || echo 0)x 'WEBServer started'; net-console: $(grep -cE 'Console started on port|io\.console what=start' "$UART" 2>/dev/null || echo 0)x"
 fi
 if command -v curl >/dev/null 2>&1; then
 	code="$(curl -s --max-time 4 -o /dev/null -w '%{http_code}' http://127.0.0.1:18083/ 2>/dev/null || echo 000)"

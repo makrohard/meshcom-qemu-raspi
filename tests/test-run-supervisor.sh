@@ -52,6 +52,9 @@ ENV=qemu-headless-extradio-gpsd
 #                      the last); the reboot exits rc 0. With STUB_ASYNC=1 a whole "[TX];refuse…" line is
 #                      printed inside each echo, after its fourth byte (the firmware's own lines can land
 #                      between two echoed bytes)
+#   With STUB_FMT=new the stub's own lines have the "~1 <uptime> <number> <level> <area>.<event> ..." format;
+#   inside an echo it then prints one with a line end before it, as the firmware does, a "[QEMU]" line of
+#   the overlay and a second one.
 #   prov-noack         provisioning: CLIENT STARTED, exits 0 without the acknowledgement
 #   prov-rc1           provisioning: CLIENT STARTED, exits 1
 #   prov-hang          provisioning: CLIENT STARTED, never ends
@@ -80,6 +83,7 @@ log = os.environ["STUB_LOG"]
 def note(s):
     with open(log, "a") as f: f.write(s + "\n")
 def out(s): sys.stdout.write(s + "\n"); sys.stdout.flush()
+new = os.environ.get("STUB_FMT") == "new"
 m = mode[0]
 # TERM is handled before "launch N" is noted, so a test that saw the note can send it
 if m == "boot-exec-term":
@@ -91,7 +95,7 @@ else:
 note("launch %d %s" % (n, m))
 if m == "exit1": sys.exit(1)
 if m.startswith("prov"):
-    out("CLIENT STARTED")
+    out("~1 8.031 24 I sys.ready what=client" if new else "CLIENT STARTED")
     if m == "prov-rc1": time.sleep(0.5); sys.exit(1)
     if m == "prov-noack": time.sleep(1); sys.exit(0)
     if m == "prov-hang":
@@ -113,7 +117,9 @@ if m.startswith("prov"):
             line, buf = buf.split(b"\n", 1); c = line.strip().decode()
             if not c: continue
             if os.environ.get("STUB_ASYNC"):
-                sys.stdout.write(c[:4] + "[TX];refuse;unconfigured;ms;106058;refused;1\n" + c[4:])
+                sys.stdout.write(c[:4] + ("\n~1 12.087 30 W app.fail text=\"mDNS addService failed\"\n"
+                    "[QEMU]...ethmode: IP 10.0.2.15 reported (347 ms)\n~1 12.090 31 I sys.clock src=gps\n" if new
+                    else "[TX];refuse;unconfigured;ms;106058;refused;1\n") + c[4:])
             else: sys.stdout.write(c)
             sys.stdout.flush()
             tick(time.time() + per)
@@ -157,7 +163,8 @@ def web(c):
     c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"); c.close()
 for p, h in ((12323, console), (18083, web)):
     threading.Thread(target=serve, args=(p, h), daemon=True).start()
-out("[NET] Ethernet mode"); out("[CON ]...Console started on port 2323")
+if new: out("~1 10.678 26 I io.console what=start port=2323")   # no line for Ethernet mode in this format
+else: out("[NET] Ethernet mode"); out("[CON ]...Console started on port 2323")
 t0 = time.time()
 while time.time() - t0 < secs: time.sleep(0.2)
 note("reset %d" % n); sys.exit(0)
@@ -234,6 +241,11 @@ reset_case "prov-fw 0.3" "boot inf"
 STUB_ASYNC=1 PROVISION_TIMEOUT=60 start; wait_for 'grep -q "provisioning verified" "$T/run.out"' 80
 check "a firmware line printed inside a command's echo does not hide that the command ran" \
 	'[ -s "$NODE.provisioned" ] && grep -aq -- "--me\[TX\];refuse" "$R"/.run/uart-provision-*.log'
+"$R/scripts/stop.sh" >/dev/null; finish
+reset_case "prov-fw 0.3" "boot inf"
+STUB_FMT=new STUB_ASYNC=1 PROVISION_TIMEOUT=60 start; wait_for 'grep -q "provisioning verified" "$T/run.out"' 80
+check "the same with firmware lines in the ~1 format, which cut the echo at a line end" \
+	'[ -s "$NODE.provisioned" ] && grep -aqx "sh off.*" "$R"/.run/uart-provision-*.log'
 "$R/scripts/stop.sh" >/dev/null; finish
 
 # (the exported PROVISION_TIMEOUT=30 lies above finish 40 = 20 s: these end on the stub's own exit)

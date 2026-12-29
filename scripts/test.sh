@@ -25,7 +25,7 @@ WEB="http://127.0.0.1:18083/"
 CON_PORT=12323
 # Firmware boot-complete markers (present on every boot, independent of the web UI
 # and of whether the bridge is up).
-MARKER='CLIENT STARTED|Console started on port 2323'
+MARKER='CLIENT STARTED|Console started on port 2323|sys\.ready what=client|io\.console what=start port=2323'
 
 need() { command -v "$1" >/dev/null 2>&1 || { echo "ERROR: missing '$1'." >&2; exit 1; }; }
 need curl "sudo apt-get install -y curl"
@@ -129,7 +129,7 @@ PY
 if [ -f "$UART" ]; then
 	echo "[test] no-radio scan:"
 	echo "  address reported      : $(grep -c 'ethmode: IP .* reported' "$UART" || true)  (expect 1)"
-	echo "  W5500 path ([ETH])    : $(grep -c '\[ETH\]' "$UART" || true)  (expect 0 at boot)"
+	echo "  own Ethernet ([ETH])  : $(grep -cE '\[ETH\]|eth\.(state link|fail)' "$UART" || true)  (expect 0 at boot)"
 	echo "  RadioLib RX success    : $(grep -c 'Starting to listen ... success' "$UART" || true)  (expect 0)"
 	echo "  NimBLE init            : $(grep -ci 'NimBLEDevice::init' "$UART" || true)  (expect 0)"
 	echo "  external_radio refs    : $(grep -ci 'external_radio\|extradio' "$UART" || true)  (0 on default builds; >0 on extradio)"
