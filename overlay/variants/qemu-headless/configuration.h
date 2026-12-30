@@ -49,8 +49,8 @@
 // takes the board for an SX127x and refuses 18 and 19, which an SX1262 behind the daemon takes. LoRaHAM Pi Control
 // sets the radio's configured POWER with --txpower after the callsign and checks it per chip (SX127x 2..17, 20 only
 // with the daemon's high-power grant), the bridge refuses a power above its --max-power (20 at most), and the daemon
-// checks it again. A value set on the node itself outside its radio's range (0, 1, 18, 19 or an ungranted 20 on an
-// SX127x) makes the bridge or the daemon refuse the next CONFIGURE until a valid one is set.
+// checks it again. A value set on the node itself outside its radio's range (21 and 22 on every radio; 0, 1, 18, 19
+// or an ungranted 20 on an SX127x) makes the bridge or the daemon refuse the next CONFIGURE until a valid one is set.
 // Without the external radio no chip answers, so the value is unused.
 #define TX_POWER_MAX 22
 #define TX_POWER_MIN 0

@@ -159,7 +159,7 @@ different partition table starts from defaults, and says so. The node's MAC, and
   (at a maximum of 20 the firmware v4.41a.12.24 refuses 18 and 19, as on an SX127x). The
   node's stored TX power is sent at XR connect and re-synced after a runtime `--txpower` change, and
   the daemon refuses a CONFIGURE outside its radio's range: SX127x 2..17 (17 is the PA_BOOST maximum; below 2 the chip
-  drives RFO, not the antenna pin), 20 only with the daemon's high-power grant; SX1262 0..20. The bridge
+  drives RFO, not the antenna pin), 20 only with the daemon's high-power grant; SX1262 all of the bridge's 0..20. The bridge
   refuses a power above its `--max-power`, which is 20 at most. A refused node has no radio until a valid power is set.
 - **gpsd stays loopback-only**; the relay only reads `127.0.0.1:2947` or a fixture and
   never touches `/dev/ttyACM0`. Fixtures are synthetic; never commit real coordinates.
