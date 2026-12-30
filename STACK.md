@@ -134,7 +134,7 @@ host-forwarded console and use `--` commands:
 nc 127.0.0.1 12323          # or: socat - TCP:127.0.0.1:12323
 --help                      # list all commands
 --setcall OE1XYZ-7          # callsign (format-checked)
---txpower 14                # TX power in dBm, 0..20, never above the bridge's --max-power
+--txpower 14                # TX power in dBm, 0..22, never above the bridge's --max-power
 --pos                       # show position; --info shows the current config
 ```
 
@@ -155,8 +155,9 @@ different partition table starts from defaults, and says so. The node's MAC, and
   a frame that finds the channel busy for too long is not sent (`CHANNEL_BUSY`).
 - **Start the GPS relay before the node** — the firmware's GPS init is one-shot, so NMEA
   must be flowing when it runs (the relay waits for the UART socket, so launch it first).
-- **TX power starts at 14 dBm** (`overlay/variants/qemu-headless/configuration.h`); `--txpower` takes 0..20, the
-  chip union. The node's stored TX power is sent at XR connect and re-synced after a runtime `--txpower` change, and
+- **TX power starts at 14 dBm** (`overlay/variants/qemu-headless/configuration.h`); `--txpower` takes 0..22, the
+  firmware's default range (at a maximum of 20 the firmware v4.41a.12.24 refuses 18 and 19, as on an SX127x). The
+  node's stored TX power is sent at XR connect and re-synced after a runtime `--txpower` change, and
   the daemon refuses a CONFIGURE outside its radio's range: SX127x 2..17 (17 is the PA_BOOST maximum; below 2 the chip
   drives RFO, not the antenna pin), 20 only with the daemon's high-power grant; SX1262 0..20. The bridge
   refuses a power above its `--max-power`. A refused node has no radio until a valid power is set.
