@@ -113,7 +113,7 @@ try:
     try: s.recv(256)
     except Exception: pass
     s.sendall((sys.argv[1] + "\r\n").encode()); time.sleep(4); d = b""
-    end = time.monotonic() + 20   # a total limit: a node that logs a line every 3 s never leaves 3 s of silence
+    end = time.monotonic() + 20   # no read starts later than this: a node that logs a line every 3 s never leaves 3 s of silence
     try:
         while time.monotonic() < end:
             c = s.recv(8192)
