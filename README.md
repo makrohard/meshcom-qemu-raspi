@@ -74,6 +74,7 @@ The full daemon + bridge + QEMU stack: [STACK.md](STACK.md).
 - Slow, the real firmware: `BRIDGE=<meshcom-loraham-bridge> QEMU_BIN=<qemu-system-xtensa> tests/test-boot-gates.sh
   --main --controls --slow` builds the four envs, provisions a fresh node and checks the network, console,
   web, external radio, GPS, MTU, settings, restarts and link loss; `--controls` proves most checks can fail.
+  The bridge must be 0.3.0 or newer (the test starts it with `--max-power`).
 - `scripts/test.sh` is the host test LoRaHAM Pi Control runs after a build (boot marker plus diagnostics).
 - The weekly workflow `.github/workflows/boot-gates.yml` runs the slow test against upstream `dev`; a failure
   opens or updates one issue naming the upstream commit and the failing gate. GitHub pauses scheduled

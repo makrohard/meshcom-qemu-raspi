@@ -19,8 +19,8 @@ permissions:
   issues: write
 env:
   ISSUE_TITLE: 'boot gates failing'
-  # The bridge commit this job builds against (the manifest pin).
-  BRIDGE_COMMIT: 7c86c96aa5ae9c1359aff85c761028910be5cd91
+  # The bridge commit this job builds: v0.4.0, the one LoRaHAM Pi Control's manifest pins. Move both together.
+  BRIDGE_COMMIT: 609fcabca1f26596bc40153845e8751771b0e76b
 jobs:
   gates:
     runs-on: ubuntu-24.04-arm

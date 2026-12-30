@@ -2,7 +2,8 @@
 #
 # test-boot-gates.sh — the build and boot gates of the QEMU target, on the real firmware and QEMU.
 # SLOW (tens of minutes); needs a prepared workspace (scripts/setup.sh, apply-overlay.sh,
-# prepare-openeth.sh), PlatformIO, qemu-system-xtensa, the meshcom-loraham-bridge binary and python3.
+# prepare-openeth.sh), PlatformIO, qemu-system-xtensa, the meshcom-loraham-bridge binary (0.3.0 or newer:
+# it is started with --max-power) and python3.
 #
 #   BRIDGE=<meshcom-loraham-bridge> QEMU_BIN=<qemu-system-xtensa> [PIO=<pio>] tests/test-boot-gates.sh [--main] [--controls] [--slow]
 #
@@ -130,7 +131,10 @@ waitfor() { local i; for i in $(seq 1 "$2"); do eval "$1" 2>/dev/null && return 
 
 BP=""; TP=""; RP=""; GP=""
 start_bridge() {
-	"$BRIDGE" --bind 127.0.0.1 --port 7001 --ping-interval-ms 30000 --pong-timeout-ms 90000 --password-file "$XRPW" > "$G/bridge.log" 2>&1 & BP=$!
+	# --max-power: the bridge wants a TX power ceiling. 14 is the power the variant starts a fresh node with
+	# (TX_OUTPUT_POWER); the bridge's fake backend sends nothing.
+	"$BRIDGE" --bind 127.0.0.1 --port 7001 --ping-interval-ms 30000 --pong-timeout-ms 90000 --password-file "$XRPW" \
+		--max-power 14 > "$G/bridge.log" 2>&1 & BP=$!
 	python3 -I "$ROOT/tests/xr-tap.py" 7000 7001 "$G/tap.log" & TP=$!
 }
 start_node() { # start_node NODE_IMAGE [run.sh]
