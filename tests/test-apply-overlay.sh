@@ -46,7 +46,7 @@ bash "$d/scripts/apply-overlay.sh" >"$work/out4" 2>&1; rc=$?
 [ "$rc" = 1 ] && grep -q 'overlay/src/qemu is missing' "$work/out4" && [ ! -e "$fw/variants" ] \
 	&& pass "(d) a missing overlay directory fails with rc 1 and copies nothing" || bad "(d) missing overlay: rc $rc"
 
-# (e) the shipped variant: a fresh node transmits at 14 dBm, and --txpower takes 0..22, the firmware's default range
+# (e) the shipped variant: a fresh node transmits at 14 dBm, and --txpower takes 0..22
 # (with 20 the firmware v4.41a.12.24 refuses 18 and 19; the bridge and the daemon check each radio's own range).
 # Read from the real overlay, whose values the build copies unchanged.
 cfg="$HERE/../overlay/variants/qemu-headless/configuration.h"
