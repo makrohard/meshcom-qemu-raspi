@@ -125,6 +125,9 @@ rm -f "$QEMU_STUB_ARGS"; pin esp-develop-9.2-20000202   # the stub's 9.2.2 begin
 "$R/scripts/run.sh" --qemu "$T/qemu-stub" > "$T/run2.out" 2>&1
 check "after a move of that version run.sh warns about the old QEMU" 'grep -q "verified version is QEMU emulator version 9\.2 " "$T/run2.out"'
 check "run.sh without --node-image uses the repo's .state/node-flash.bin" 'grep -qx "file=$R/.state/node-flash.bin,if=mtd,format=raw" "$QEMU_STUB_ARGS"'
+pin esp-develop-20000303        # a tag without a version in it
+"$R/scripts/run.sh" --qemu "$T/qemu-stub" > "$T/run5.out" 2>&1
+check "without a version in that tag no QEMU is the verified one: run.sh warns" 'grep -q "WARN: installed QEMU is: QEMU emulator version 9\.2\.2$" "$T/run5.out"'
 
 # A second run.sh while a guest holds the node image must refuse, before touching the image.
 python3 -c 'import fcntl, sys, time; f = open(sys.argv[1], "w"); fcntl.flock(f, fcntl.LOCK_EX); time.sleep(30)' \
