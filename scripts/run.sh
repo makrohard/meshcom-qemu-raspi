@@ -98,13 +98,14 @@ fi
 KNOWN_GOOD_QEMU="QEMU emulator version $(sed -n 's/^QEMU_TAG="esp-develop-\(.*\)-[0-9]*"$/\1/p' "$ROOT/scripts/build-qemu.sh")"
 QEMU_VER="$("$QEMU_BIN" --version 2>/dev/null | head -1)"
 printf '%s\n%s\n' "$QEMU_BIN" "$QEMU_VER" > "$RUN/qemu.version"
-if printf '%s' "$QEMU_VER" | grep -qF "$KNOWN_GOOD_QEMU"; then
-	echo "[run] QEMU: $QEMU_VER  (matches verified version)"
-else
+case "$QEMU_VER " in   # the whole version, then a blank: 9.2.2 is not 9.2.20; without a version in the tag nothing matches
+"$KNOWN_GOOD_QEMU "*)
+	echo "[run] QEMU: $QEMU_VER  (matches verified version)" ;;
+*)
 	echo "[run] WARN: installed QEMU is: $QEMU_VER" >&2
 	echo "[run] WARN: verified version is $KNOWN_GOOD_QEMU — proceeding anyway (forward-compatible)." >&2
-	echo "[run] WARN: for the exact tested build: scripts/build-qemu.sh (its QEMU_TAG + patches/qemu)" >&2
-fi
+	echo "[run] WARN: for the exact tested build: scripts/build-qemu.sh (its QEMU_TAG + patches/qemu)" >&2 ;;
+esac
 [ -f "$FLASH" ] || { echo "ERROR: $FLASH not found. Run scripts/build.sh first." >&2; exit 1; }
 # --- Ownership --------------------------------------------------------------------------------------
 # One runner per checkout (.run/ is shared) and one guest per node image: both locks are held for the

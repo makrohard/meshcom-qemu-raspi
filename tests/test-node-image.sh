@@ -121,9 +121,9 @@ check "run.sh with --node-image boots that image" 'grep -qx "file=$T/lhpc-state/
 check "run.sh never boots the build output" '[ -s "$QEMU_STUB_ARGS" ] && ! grep -q "/.pio/build/" "$QEMU_STUB_ARGS"'
 check "run.sh prepared the node image" '[ -f "$T/lhpc-state/node-flash.bin" ] && [ -f "$T/lhpc-state/node-flash.bin.build-sha256" ]'
 check "run.sh knows the version that build-qemu.sh builds" 'grep -q "9\.2\.2  (matches verified version)" "$T/run.out"'
-rm -f "$QEMU_STUB_ARGS"; pin esp-develop-9.3.0-20000202
+rm -f "$QEMU_STUB_ARGS"; pin esp-develop-9.2-20000202   # the stub's 9.2.2 begins like it
 "$R/scripts/run.sh" --qemu "$T/qemu-stub" > "$T/run2.out" 2>&1
-check "after a move of that version run.sh warns about the old QEMU" 'grep -q "verified version is QEMU emulator version 9\.3\.0 " "$T/run2.out"'
+check "after a move of that version run.sh warns about the old QEMU" 'grep -q "verified version is QEMU emulator version 9\.2 " "$T/run2.out"'
 check "run.sh without --node-image uses the repo's .state/node-flash.bin" 'grep -qx "file=$R/.state/node-flash.bin,if=mtd,format=raw" "$QEMU_STUB_ARGS"'
 
 # A second run.sh while a guest holds the node image must refuse, before touching the image.
