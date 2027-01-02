@@ -39,7 +39,7 @@ done
 
 # A sandbox copy of the deliverable with a dummy build.
 R="$T/repo"; mkdir -p "$R/scripts" "$R/.work/MeshCom-Firmware/.pio/build/qemu-headless-extradio-gpsd"
-cp "$REPO"/scripts/{run.sh,stop.sh,status.sh,node-image.sh,node-efuse.sh} "$R/scripts/"
+cp "$REPO"/scripts/{run.sh,build-qemu.sh,stop.sh,status.sh,node-image.sh,node-efuse.sh} "$R/scripts/"
 head -c $((4 * 1024 * 1024)) /dev/zero > "$R/.work/MeshCom-Firmware/.pio/build/qemu-headless-extradio-gpsd/flash.bin"
 ENV=qemu-headless-extradio-gpsd
 

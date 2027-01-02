@@ -68,7 +68,7 @@ check "a deleted node state gives a new MAC (purge)" '[ "$(sha256sum < "$T/n/nod
 
 echo "== run.sh attaches the file"
 R="$T/repo"; mkdir -p "$R/scripts" "$R/.work/MeshCom-Firmware/.pio/build/qemu-headless"
-cp "$REPO/scripts/run.sh" "$REPO/scripts/node-image.sh" "$NE" "$R/scripts/"
+cp "$REPO/scripts/run.sh" "$REPO/scripts/build-qemu.sh" "$REPO/scripts/node-image.sh" "$NE" "$R/scripts/"
 head -c $((4 * 1024 * 1024)) /dev/zero > "$R/.work/MeshCom-Firmware/.pio/build/qemu-headless/flash.bin"
 cat > "$T/qemu-stub" <<'STUB'
 #!/usr/bin/env bash

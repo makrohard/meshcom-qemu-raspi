@@ -27,7 +27,8 @@ GATE_CANDIDATES=(
 GATE=""
 for g in "${GATE_CANDIDATES[@]}"; do [ -n "$g" ] && [ -f "$g" ] && GATE="$g" && break; done
 
-COMMIT="7411393a2f61e6f0b05af00276d30780769e0839"
+COMMIT="$(sed -n 's/^QEMU_COMMIT="\([0-9a-f]\{40\}\)".*/\1/p' "$BUILD")"
+[ -n "$COMMIT" ] || { echo "  FAIL: no QEMU_COMMIT in $BUILD" >&2; exit 1; }
 fail=0
 pass() { echo "  ok:   $1"; }
 bad()  { echo "  FAIL: $1" >&2; fail=1; }

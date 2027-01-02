@@ -106,6 +106,8 @@ check "carried settings keep the marker" '[ -e "$M.provisioned" ]'
 echo "== run.sh boots the node image, not the build output"
 R="$T/repo"; mkdir -p "$R/scripts" "$R/.work/MeshCom-Firmware/.pio/build/qemu-headless"
 cp "$REPO/scripts/run.sh" "$REPO/scripts/node-image.sh" "$REPO/scripts/node-efuse.sh" "$R/scripts/"
+pin() { sed "s/^QEMU_TAG=.*/QEMU_TAG=\"$1\"/" "$REPO/scripts/build-qemu.sh" > "$R/scripts/build-qemu.sh"; }
+pin esp-develop-9.2.2-20000101
 image "$R/.work/MeshCom-Firmware/.pio/build/qemu-headless/flash.bin" 'A' 'P'
 cat > "$T/qemu-stub" <<'EOF'
 #!/usr/bin/env bash
@@ -118,8 +120,10 @@ export QEMU_STUB_ARGS="$T/qemu-args"
 check "run.sh with --node-image boots that image" 'grep -qx "file=$T/lhpc-state/node-flash.bin,if=mtd,format=raw" "$QEMU_STUB_ARGS"'
 check "run.sh never boots the build output" '[ -s "$QEMU_STUB_ARGS" ] && ! grep -q "/.pio/build/" "$QEMU_STUB_ARGS"'
 check "run.sh prepared the node image" '[ -f "$T/lhpc-state/node-flash.bin" ] && [ -f "$T/lhpc-state/node-flash.bin.build-sha256" ]'
-rm -f "$QEMU_STUB_ARGS"
+check "run.sh knows the version that build-qemu.sh builds" 'grep -q "9\.2\.2  (matches verified build)" "$T/run.out"'
+rm -f "$QEMU_STUB_ARGS"; pin esp-develop-9.3.0-20000202
 "$R/scripts/run.sh" --qemu "$T/qemu-stub" > "$T/run2.out" 2>&1
+check "after a move of that version run.sh warns about the old QEMU" 'grep -q "verified build is QEMU emulator version 9\.3\.0 " "$T/run2.out"'
 check "run.sh without --node-image uses the repo's .state/node-flash.bin" 'grep -qx "file=$R/.state/node-flash.bin,if=mtd,format=raw" "$QEMU_STUB_ARGS"'
 
 # A second run.sh while a guest holds the node image must refuse, before touching the image.

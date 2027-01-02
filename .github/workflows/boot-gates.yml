@@ -87,7 +87,7 @@ jobs:
             PIO="$HOME/.local/bin/pio" tests/test-boot-gates.sh --main --controls --slow 2>&1 | tee "$RUNNER_TEMP/gates.log"
           exit "${PIPESTATUS[0]}"
       - name: Report a failure in one issue
-        if: failure()
+        if: failure() && github.ref == 'refs/heads/main'   # a try on a branch stays a red run there
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.ref.outputs.sha }}

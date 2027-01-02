@@ -29,10 +29,6 @@ set -eu
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC="$ROOT/.work/MeshCom-Firmware"
 
-# Soft pin: the official Espressif QEMU build this overlay is verified against.
-# This is documentation + a warning, NOT a hard requirement (no pinning by install).
-KNOWN_GOOD_QEMU="QEMU emulator version 9.2.2"
-
 QEMU_OVERRIDE=""
 ENV_NAME="qemu-headless"   # opt-in: --env qemu-headless-extradio for the external-radio target
 NODE_IMAGE="$ROOT/.state/node-flash.bin"
@@ -97,7 +93,9 @@ if [ -z "${QEMU_BIN:-}" ] || [ ! -x "$QEMU_BIN" ]; then
 	exit 1
 fi
 
-# Soft-pin check: record version, warn if not the verified build, proceed anyway.
+# Soft-pin check: record version, warn if it is not the one that build-qemu.sh builds and this overlay is verified
+# against, proceed anyway. Documentation + a warning, NOT a hard requirement (no pinning by install).
+KNOWN_GOOD_QEMU="QEMU emulator version $(sed -n 's/^QEMU_TAG="esp-develop-\(.*\)-[0-9]*"$/\1/p' "$ROOT/scripts/build-qemu.sh")"
 QEMU_VER="$("$QEMU_BIN" --version 2>/dev/null | head -1)"
 printf '%s\n%s\n' "$QEMU_BIN" "$QEMU_VER" > "$RUN/qemu.version"
 if printf '%s' "$QEMU_VER" | grep -q "$KNOWN_GOOD_QEMU"; then
@@ -105,7 +103,7 @@ if printf '%s' "$QEMU_VER" | grep -q "$KNOWN_GOOD_QEMU"; then
 else
 	echo "[run] WARN: installed QEMU is: $QEMU_VER" >&2
 	echo "[run] WARN: verified build is $KNOWN_GOOD_QEMU — proceeding anyway (forward-compatible)." >&2
-	echo "[run] WARN: for the exact tested build: scripts/build-qemu.sh (esp-develop-9.2.2-20261109 + patches/qemu)" >&2
+	echo "[run] WARN: for the exact tested build: scripts/build-qemu.sh (its QEMU_TAG + patches/qemu)" >&2
 fi
 [ -f "$FLASH" ] || { echo "ERROR: $FLASH not found. Run scripts/build.sh first." >&2; exit 1; }
 # --- Ownership --------------------------------------------------------------------------------------
