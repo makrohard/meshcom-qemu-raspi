@@ -56,6 +56,7 @@ ready_with_address() { local p r; p=$(grep -aoE 'ethmode: IP .* reported \([0-9]
 dhcp_after_clear() { sed -n '/TEST: node_hasIPaddress cleared/,$p' "$1" | grep -aqE '\[ETH\] DHCP IP|eth\.state mode=dhcp ip='; }
 # --self-test: the predicates above on fixed inputs (failed reads, a late recovery, a missing node, a missing or misplaced address); no QEMU.
 if [ "${1:-}" = --self-test ]; then
+	gate "the release bot waits for a job named gates (its policy.toml, tool-jobs)" 'grep -qx "  gates:" "$ROOT/.github/workflows/boot-gates.yml"'
 	gate "sat_reply: one SAT line" 'sat_reply "SAT: 7 - fix"'
 	gate "sat_reply: no fix" 'sat_reply "SAT: 0 - nofix"'
 	gate "sat_reply: two SAT lines" 'sat_reply "SAT: 7 - fix | SAT: 8 - fix"'

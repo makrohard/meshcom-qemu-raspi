@@ -7,7 +7,7 @@
 #   host 127.0.0.1:12323 -> guest TCP 2323 (net-console)
 # The installed official QEMU binary is used AS-IS (never modified, never patched,
 # never installed by this script). QEMU is "soft-pinned": we detect the installed
-# version, record it, and warn if it differs from the verified build, but still run
+# version, record it, and warn if it differs from the verified one, but still run
 # (forward-compatible). Override the binary with `--qemu <path>` if needed.
 # Foreground, and the guest's supervisor: a guest reset ends QEMU (-no-reboot) and this script starts it
 # again; a fresh node image is provisioned first (MeshCom's own console commands, then a check of the
